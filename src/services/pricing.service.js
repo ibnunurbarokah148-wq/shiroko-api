@@ -1,0 +1,322 @@
+const { getConfig } = require('../config/env');
+const { loadPricingOverrides } = require('../config/model-aliases');
+
+function roundIdr(value, decimals = 4) {
+    const n = Number(value || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const factor = 10 ** decimals;
+    return Math.round(n * factor) / factor;
+}
+
+function roundUsd(value, decimals = 6) {
+    const n = Number(value || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const factor = 10 ** decimals;
+    return Math.round(n * factor) / factor;
+}
+
+/**
+ * Parse UnoRouter `/api/pricing` item using New-API quota formula:
+ * 1 USD = 500,000 quota units => model_ratio 1.0 = $2.00 / 1M input tokens.
+ */
+function parseUnoRouterPricing(pricingItem, groupRatioMap = {}, config = getConfig()) {
+    if (!pricingItem) return null;
+    const id = String(pricingItem.model_name || pricingItem.id || '');
+    const usdToIdr = Number(config.usdToIdr || 18000);
+    const quotaType = Number(pricingItem.quota_type || 0);
+    const modelRatio = Number(pricingItem.model_ratio || 0);
+    const completionRatio = Number(pricingItem.completion_ratio || 1);
+    const modelPrice = Number(pricingItem.model_price || 0);
+
+    const isFree =
+        pricingItem.is_free === true ||
+        id.toLowerCase().endsWith(':free') ||
+        (modelRatio === 0 && modelPrice === 0);
+
+    if (isFree) {
+        return {
+            provider: 'unorouter',
+            chargeType: quotaType === 1 ? 'per_request' : 'per_token',
+            isFree: true,
+            groupRatio: { min: 0, avg: 0, max: 0, used: 0, mode: config.unoGroupRatioMode },
+            inputUsdPer1M: 0,
+            outputUsdPer1M: 0,
+            inputIdrPer1M: 0,
+            outputIdrPer1M: 0,
+            cacheReadIdrPer1M: 0,
+            cacheWriteIdrPer1M: 0,
+            perRequestUsd: 0,
+            perRequestIdr: 0
+        };
+    }
+
+    const enableGroups = Array.isArray(pricingItem.enable_groups) ? pricingItem.enable_groups : [];
+    const ratios = enableGroups
+        .map(g => Number(groupRatioMap?.[g]))
+        .filter(v => Number.isFinite(v) && v > 0);
+
+    const minR = ratios.length ? Math.min(...ratios) : 1;
+    const maxR = ratios.length ? Math.max(...ratios) : 1;
+    const avgR = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 1;
+
+    const mode = config.unoGroupRatioMode || 'avg';
+    const effectiveRatio = mode === 'min' ? minR : mode === 'max' ? maxR : avgR;
+
+    if (quotaType === 1) {
+        const perRequestUsd = modelPrice * effectiveRatio;
+        const perRequestIdr = perRequestUsd * usdToIdr;
+        return {
+            provider: 'unorouter',
+            chargeType: 'per_request',
+            isFree: false,
+            groupRatio: {
+                min: roundUsd(minR, 4),
+                avg: roundUsd(avgR, 4),
+                max: roundUsd(maxR, 4),
+                used: roundUsd(effectiveRatio, 4),
+                mode
+            },
+            inputUsdPer1M: 0,
+            outputUsdPer1M: 0,
+            inputIdrPer1M: 0,
+            outputIdrPer1M: 0,
+            cacheReadIdrPer1M: 0,
+            cacheWriteIdrPer1M: 0,
+            perRequestUsd: roundUsd(perRequestUsd),
+            perRequestIdr: roundIdr(perRequestIdr)
+        };
+    }
+
+    const inputUsdPer1M = modelRatio * 2 * effectiveRatio;
+    const outputUsdPer1M = modelRatio * completionRatio * 2 * effectiveRatio;
+    const inputIdrPer1M = inputUsdPer1M * usdToIdr;
+    const outputIdrPer1M = outputUsdPer1M * usdToIdr;
+    // Standard cache-read discount fallback when upstream doesn't split cached rate
+    const cacheReadIdrPer1M = inputIdrPer1M * 0.25;
+    const cacheWriteIdrPer1M = inputIdrPer1M * 1.25;
+
+    return {
+        provider: 'unorouter',
+        chargeType: 'per_token',
+        isFree: false,
+        groupRatio: {
+            min: roundUsd(minR, 4),
+            avg: roundUsd(avgR, 4),
+            max: roundUsd(maxR, 4),
+            used: roundUsd(effectiveRatio, 4),
+            mode
+        },
+        inputUsdPer1M: roundUsd(inputUsdPer1M),
+        outputUsdPer1M: roundUsd(outputUsdPer1M),
+        inputIdrPer1M: roundIdr(inputIdrPer1M),
+        outputIdrPer1M: roundIdr(outputIdrPer1M),
+        cacheReadIdrPer1M: roundIdr(cacheReadIdrPer1M),
+        cacheWriteIdrPer1M: roundIdr(cacheWriteIdrPer1M),
+        perRequestUsd: 0,
+        perRequestIdr: 0
+    };
+}
+
+/**
+ * Parse TokenMurah `/v1/models` pricing block (already denominated in IDR).
+ */
+function parseTokenMurahPricing(tmModel, config = getConfig()) {
+    if (!tmModel) return null;
+    const usdToIdr = Number(config.usdToIdr || 18000);
+    const p = tmModel.pricing || {};
+    const chargeType = String(p.charge_type || (p.per_request_idr ? 'per_request' : 'per_token')).toLowerCase();
+
+    const inputIdrPer1M = Number(p.input_per_mtoken_idr || 0);
+    const outputIdrPer1M = Number(p.output_per_mtoken_idr || 0);
+    const cacheReadIdrPer1M = Number(p.cache_read_per_mtoken_idr || 0);
+    const cacheWriteIdrPer1M = Number(p.cache_write_per_mtoken_idr || 0);
+    const perRequestIdr = Number(p.per_request_idr || tmModel.media_rates?.output_idr?.['1K'] || 0);
+
+    const isFree =
+        String(tmModel.id || '').toLowerCase().endsWith(':free') ||
+        (inputIdrPer1M === 0 && outputIdrPer1M === 0 && perRequestIdr === 0);
+
+    return {
+        provider: 'tokenmurah',
+        chargeType,
+        isFree,
+        inputUsdPer1M: roundUsd(inputIdrPer1M / usdToIdr),
+        outputUsdPer1M: roundUsd(outputIdrPer1M / usdToIdr),
+        inputIdrPer1M: roundIdr(inputIdrPer1M),
+        outputIdrPer1M: roundIdr(outputIdrPer1M),
+        cacheReadIdrPer1M: roundIdr(cacheReadIdrPer1M),
+        cacheWriteIdrPer1M: roundIdr(cacheWriteIdrPer1M),
+        perRequestUsd: roundUsd(perRequestIdr / usdToIdr),
+        perRequestIdr: roundIdr(perRequestIdr),
+        mediaRates: tmModel.media_rates || null
+    };
+}
+
+function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), canonicalId = '', overridesMap = null) {
+    const usdToIdr = Number(config.usdToIdr || 18000);
+    const markup = Math.max(1, Number(config.priceMarkup || 1.15));
+    const strategy = config.unifiedPriceStrategy || 'max';
+    const primary = unoPricing || tmPricing;
+
+    if (!primary) {
+        return {
+            strategy,
+            markup,
+            dynamicBilling: false,
+            chargeType: 'unknown',
+            isFree: false,
+            currency: 'IDR',
+            inputIdrPer1M: 0,
+            outputIdrPer1M: 0,
+            cacheReadIdrPer1M: 0,
+            cacheWriteIdrPer1M: 0,
+            perRequestIdr: 0,
+            inputUsdPer1M: 0,
+            outputUsdPer1M: 0,
+            perRequestUsd: 0,
+            providers: { unorouter: null, tokenmurah: null }
+        };
+    }
+
+    const bothFree =
+        (unoPricing ? unoPricing.isFree : true) &&
+        (tmPricing ? tmPricing.isFree : true) &&
+        (unoPricing || tmPricing);
+
+    const chargeType = primary.chargeType || 'per_token';
+
+    let baseIn = 0;
+    let baseOut = 0;
+    let baseCache = 0;
+    let baseCacheWrite = 0;
+    let baseReq = 0;
+
+    if (strategy === 'max' && unoPricing && tmPricing) {
+        baseIn = Math.max(unoPricing.inputIdrPer1M || 0, tmPricing.inputIdrPer1M || 0);
+        baseOut = Math.max(unoPricing.outputIdrPer1M || 0, tmPricing.outputIdrPer1M || 0);
+        baseCache = Math.max(unoPricing.cacheReadIdrPer1M || 0, tmPricing.cacheReadIdrPer1M || 0);
+        baseCacheWrite = Math.max(unoPricing.cacheWriteIdrPer1M || 0, tmPricing.cacheWriteIdrPer1M || 0);
+        baseReq = Math.max(unoPricing.perRequestIdr || 0, tmPricing.perRequestIdr || 0);
+    } else {
+        // Both 'primary' and 'actual' display primary upstream price * markup
+        baseIn = primary.inputIdrPer1M || 0;
+        baseOut = primary.outputIdrPer1M || 0;
+        baseCache = primary.cacheReadIdrPer1M || 0;
+        baseCacheWrite = primary.cacheWriteIdrPer1M || 0;
+        baseReq = primary.perRequestIdr || 0;
+    }
+
+    let inputIdrPer1M = bothFree ? 0 : roundIdr(baseIn * markup);
+    let outputIdrPer1M = bothFree ? 0 : roundIdr(baseOut * markup);
+    let cacheReadIdrPer1M = bothFree ? 0 : roundIdr(baseCache * markup);
+    let cacheWriteIdrPer1M = bothFree ? 0 : roundIdr(baseCacheWrite * markup);
+    let perRequestIdr = bothFree ? 0 : roundIdr(baseReq * markup);
+
+    const overrides = overridesMap || loadPricingOverrides();
+    const override = canonicalId && overrides[canonicalId];
+    if (override && typeof override === 'object') {
+        if (override.input_idr_per_1m !== undefined) inputIdrPer1M = roundIdr(override.input_idr_per_1m);
+        if (override.output_idr_per_1m !== undefined) outputIdrPer1M = roundIdr(override.output_idr_per_1m);
+        if (override.cache_read_idr_per_1m !== undefined) cacheReadIdrPer1M = roundIdr(override.cache_read_idr_per_1m);
+        if (override.cache_write_idr_per_1m !== undefined) cacheWriteIdrPer1M = roundIdr(override.cache_write_idr_per_1m);
+        if (override.per_request_idr !== undefined) perRequestIdr = roundIdr(override.per_request_idr);
+    }
+
+    const isFree =
+        Boolean(bothFree && !override) ||
+        (inputIdrPer1M === 0 && outputIdrPer1M === 0 && perRequestIdr === 0);
+
+    return {
+        strategy,
+        markup,
+        dynamicBilling: strategy === 'actual',
+        chargeType,
+        isFree,
+        currency: 'IDR',
+        inputIdrPer1M,
+        outputIdrPer1M,
+        cacheReadIdrPer1M,
+        cacheWriteIdrPer1M,
+        perRequestIdr,
+        inputUsdPer1M: roundUsd(inputIdrPer1M / usdToIdr),
+        outputUsdPer1M: roundUsd(outputIdrPer1M / usdToIdr),
+        perRequestUsd: roundUsd(perRequestIdr / usdToIdr),
+        providers: {
+            unorouter: unoPricing || null,
+            tokenmurah: tmPricing || null
+        }
+    };
+}
+
+function computeProviderCost(providerPricing, usage = {}, count = 1) {
+    if (!providerPricing || providerPricing.isFree) return 0;
+    if (providerPricing.chargeType === 'per_request' || providerPricing.chargeType === 'per_second') {
+        return roundIdr((providerPricing.perRequestIdr || 0) * Math.max(1, Number(count || 1)), 6);
+    }
+
+    const promptTokens = Math.max(0, Number(usage.prompt_tokens || 0));
+    const cachedTokens = Math.max(0, Number(usage.cached_tokens || 0));
+    const cacheWriteTokens = Math.max(0, Number(usage.cache_write_tokens || 0));
+    const uncachedPromptTokens = Math.max(0, promptTokens - cachedTokens - cacheWriteTokens);
+    const completionTokens = Math.max(0, Number(usage.completion_tokens || 0));
+
+    const cacheRate = providerPricing.cacheReadIdrPer1M > 0
+        ? providerPricing.cacheReadIdrPer1M
+        : providerPricing.inputIdrPer1M;
+    const cacheWriteRate = providerPricing.cacheWriteIdrPer1M > 0
+        ? providerPricing.cacheWriteIdrPer1M
+        : providerPricing.inputIdrPer1M;
+
+    const cost =
+        (uncachedPromptTokens / 1_000_000) * (providerPricing.inputIdrPer1M || 0) +
+        (cachedTokens / 1_000_000) * cacheRate +
+        (cacheWriteTokens / 1_000_000) * cacheWriteRate +
+        (completionTokens / 1_000_000) * (providerPricing.outputIdrPer1M || 0);
+
+    return roundIdr(cost, 6);
+}
+
+/**
+ * Calculate actual upstream cost and unified billed cost in IDR.
+ */
+function calculateRequestCost({ modelEntry, providerUsed, usage = {}, count = 1, config = getConfig() }) {
+    const pricing = modelEntry?.pricing;
+    if (!pricing) {
+        return { upstreamCostIdr: 0, billedCostIdr: 0 };
+    }
+
+    const providerPricing =
+        providerUsed === 'tokenmurah'
+            ? pricing.providers?.tokenmurah || pricing.providers?.unorouter
+            : (providerUsed === 'civitai' || providerUsed === 'image_hub')
+                ? pricing.providers?.civitai || pricing.providers?.aihorde
+                : providerUsed === 'aihorde'
+                    ? pricing.providers?.aihorde
+                    : pricing.providers?.unorouter || pricing.providers?.tokenmurah;
+
+    const upstreamCostIdr = computeProviderCost(providerPricing, usage, count);
+
+    if (pricing.isFree || (providerPricing && providerPricing.isFree && providerUsed === 'aihorde')) {
+        return { upstreamCostIdr: 0, billedCostIdr: 0 };
+    }
+
+    if (config.unifiedPriceStrategy === 'actual') {
+        const markup = Math.max(1, Number(config.priceMarkup || 1.15));
+        return {
+            upstreamCostIdr,
+            billedCostIdr: roundIdr(upstreamCostIdr * markup, 6)
+        };
+    }
+
+    const billedCostIdr = computeProviderCost(pricing, usage, count);
+    return { upstreamCostIdr, billedCostIdr };
+}
+
+module.exports = {
+    roundIdr,
+    roundUsd,
+    parseUnoRouterPricing,
+    parseTokenMurahPricing,
+    computeUnifiedPricing,
+    calculateRequestCost
+};

@@ -1,0 +1,370 @@
+const express = require('express');
+const multer = require('multer');
+const { getConfig } = require('../config/env');
+const { requireSession } = require('../middlewares/auth.middleware');
+const {
+    createApiKey,
+    listUserApiKeys,
+    updateUserApiKey,
+    deleteUserApiKey,
+    getUserUsageSummary,
+    pickUniqueTopupCode,
+    createTopupInvoice,
+    getTopupInvoiceById,
+    listUserTopupInvoices,
+    submitTopupInvoiceProof,
+    updateTopupBotNotified
+} = require('../db/database');
+const { serializePublicUser } = require('../services/auth.service');
+const {
+    makeDynamicQris,
+    parseQrisDetails,
+    generateQrisDataUrl,
+    notifyBotTopupSubmitted
+} = require('../services/qris.service');
+
+const router = express.Router();
+const proofUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 }
+});
+const ALLOWED_PROOF_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+
+router.use(requireSession);
+
+router.get('/profile', (req, res) => {
+    const summary = getUserUsageSummary(req.user.id, 10);
+    const keys = listUserApiKeys(req.user.id);
+    return res.json({
+        user: serializePublicUser(req.user),
+        key_count: keys.length,
+        totals: summary.totals
+    });
+});
+
+router.get('/keys', (req, res) => {
+    return res.json({
+        keys: listUserApiKeys(req.user.id),
+        user_balance_idr: req.user.balance_idr,
+        user_unlimited: req.user.unlimited
+    });
+});
+
+router.post('/keys', (req, res) => {
+    const name = String(req.body?.name || 'My API Key').trim();
+    if (!name || name.length > 80) {
+        return res.status(400).json({
+            error: { message: 'Nama API key harus 1–80 karakter.', type: 'invalid_request_error', code: 'invalid_name' }
+        });
+    }
+
+    let creditLimitIdr = null;
+    if (req.body?.credit_limit_idr !== undefined && req.body?.credit_limit_idr !== null && req.body?.credit_limit_idr !== '') {
+        const parsed = Number(req.body.credit_limit_idr);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+            return res.status(400).json({
+                error: { message: 'credit_limit_idr harus berupa angka >= 0.', type: 'invalid_request_error', code: 'invalid_credit_limit' }
+            });
+        }
+        creditLimitIdr = parsed;
+    }
+
+    const maxAllowedRpm = req.user.role === 'admin' ? 2000 : 120;
+    let rpm = 120;
+    if (req.body?.rate_limit_rpm !== undefined) {
+        const parsedRpm = Number(req.body.rate_limit_rpm);
+        if (!Number.isFinite(parsedRpm) || parsedRpm < 1) {
+            return res.status(400).json({
+                error: { message: 'rate_limit_rpm harus >= 1.', type: 'invalid_request_error', code: 'invalid_rpm' }
+            });
+        }
+        rpm = Math.min(maxAllowedRpm, Math.floor(parsedRpm));
+    }
+
+    const created = createApiKey({
+        name,
+        userId: req.user.id,
+        balanceIdr: 0,
+        creditLimitIdr,
+        unlimited: false,
+        rateLimitRpm: rpm
+    });
+
+    return res.status(201).json(created);
+});
+
+router.patch('/keys/:id', (req, res) => {
+    const body = req.body || {};
+    const updates = {};
+
+    if (body.name !== undefined) {
+        const name = String(body.name || '').trim();
+        if (!name || name.length > 80) {
+            return res.status(400).json({
+                error: { message: 'Nama API key harus 1–80 karakter.', type: 'invalid_request_error', code: 'invalid_name' }
+            });
+        }
+        updates.name = name;
+    }
+
+    if (body.active !== undefined) {
+        updates.active = Boolean(body.active);
+    }
+
+    if (body.credit_limit_idr !== undefined) {
+        if (body.credit_limit_idr === null || body.credit_limit_idr === '') {
+            updates.credit_limit_idr = null;
+        } else {
+            const parsed = Number(body.credit_limit_idr);
+            if (!Number.isFinite(parsed) || parsed < 0) {
+                return res.status(400).json({
+                    error: { message: 'credit_limit_idr harus berupa angka >= 0.', type: 'invalid_request_error', code: 'invalid_credit_limit' }
+                });
+            }
+            updates.credit_limit_idr = parsed;
+        }
+    }
+
+    const updated = updateUserApiKey(req.user.id, req.params.id, updates);
+    if (!updated) {
+        return res.status(404).json({
+            error: { message: 'API key tidak ditemukan.', type: 'not_found_error', code: 'key_not_found' }
+        });
+    }
+    return res.json(updated);
+});
+
+router.delete('/keys/:id', (req, res) => {
+    const removed = deleteUserApiKey(req.user.id, req.params.id);
+    if (!removed) {
+        return res.status(404).json({
+            error: { message: 'API key tidak ditemukan.', type: 'not_found_error', code: 'key_not_found' }
+        });
+    }
+    return res.json({ deleted: true, id: req.params.id });
+});
+
+router.get('/usage', (req, res) => {
+    const summary = getUserUsageSummary(req.user.id, req.query.limit || 50, req.query.key_id || null);
+    const sanitizedRecent = (summary.recent || []).map(row => {
+        const copy = { ...row };
+        copy.route = copy.fallback_used ? 'failover' : 'primary';
+        delete copy.provider;
+        delete copy.upstream_model;
+        return copy;
+    });
+    return res.json({
+        user: serializePublicUser(req.user),
+        totals: summary.totals,
+        recent: sanitizedRecent
+    });
+});
+
+/* ==================== PAYG QRIS TOP-UP ==================== */
+
+router.get('/topup/config', (_req, res) => {
+    const config = getConfig();
+    const details = config.staticQris ? parseQrisDetails(config.staticQris) : {};
+    return res.json({
+        qrisEnabled: Boolean(config.staticQris),
+        merchantName: details.merchantName || 'Shiroko Merchant',
+        merchantCity: details.merchantCity || 'Indonesia',
+        minAmountIdr: config.topupMinIdr,
+        maxAmountIdr: config.topupMaxIdr,
+        ttlMinutes: config.topupTtlMinutes,
+        uniqueCodeEnabled: Boolean(config.qrisUniqueCode),
+        botBridgeEnabled: Boolean(config.botWebhookUrl && config.botWebhookSecret),
+        presets: [10000, 25000, 50000, 100000, 250000]
+    });
+});
+
+router.get('/topup/invoices', (req, res) => {
+    return res.json({
+        invoices: listUserTopupInvoices(req.user.id, req.query.limit || 25),
+        balance_idr: req.user.balance_idr,
+        unlimited: req.user.unlimited
+    });
+});
+
+router.post('/topup/invoices', async (req, res, next) => {
+    try {
+        const config = getConfig();
+        if (!config.staticQris) {
+            return res.status(503).json({
+                error: {
+                    message: 'STATIC_QRIS belum dikonfigurasi oleh admin server.',
+                    type: 'server_error',
+                    code: 'qris_not_configured'
+                }
+            });
+        }
+
+        const rawAmount = Number(req.body?.amount_idr);
+        const amount = Math.round(rawAmount);
+        if (!Number.isFinite(rawAmount) || amount < config.topupMinIdr || amount > config.topupMaxIdr) {
+            return res.status(400).json({
+                error: {
+                    message: `Nominal top-up harus antara Rp ${config.topupMinIdr.toLocaleString('id-ID')} hingga Rp ${config.topupMaxIdr.toLocaleString('id-ID')}.`,
+                    type: 'invalid_request_error',
+                    code: 'invalid_topup_amount'
+                }
+            });
+        }
+
+        const uniqueCode = config.qrisUniqueCode ? pickUniqueTopupCode(amount) : 0;
+        const totalAmount = amount + uniqueCode;
+        const dynamicQris = makeDynamicQris(config.staticQris, totalAmount);
+        if (!dynamicQris) {
+            return res.status(500).json({
+                error: {
+                    message: 'Gagal membentuk payload QRIS dinamis.',
+                    type: 'server_error',
+                    code: 'qris_generation_failed'
+                }
+            });
+        }
+
+        const qrDataUrl = await generateQrisDataUrl(dynamicQris);
+        const details = parseQrisDetails(dynamicQris);
+        const expiresAt = new Date(Date.now() + config.topupTtlMinutes * 60 * 1000).toISOString();
+
+        const invoice = createTopupInvoice({
+            userId: req.user.id,
+            userEmail: req.user.email,
+            userName: req.user.name,
+            baseAmountIdr: amount,
+            uniqueCode,
+            totalAmountIdr: totalAmount,
+            qrisString: dynamicQris,
+            expiresAt
+        });
+
+        return res.status(201).json({
+            invoice,
+            qr_data_url: qrDataUrl,
+            merchant_name: details.merchantName || 'Shiroko Merchant',
+            merchant_city: details.merchantCity || 'Indonesia'
+        });
+    } catch (err) {
+        return next(err);
+    }
+});
+
+router.get('/topup/invoices/:id', async (req, res, next) => {
+    try {
+        const inv = getTopupInvoiceById(req.params.id);
+        if (!inv || inv.user_id !== req.user.id) {
+            return res.status(404).json({
+                error: { message: 'Invoice top-up tidak ditemukan.', type: 'not_found_error', code: 'invoice_not_found' }
+            });
+        }
+
+        let qrDataUrl = null;
+        let details = {};
+        if (inv.qris_string && (inv.status === 'pending' || inv.status === 'waiting_approval')) {
+            details = parseQrisDetails(inv.qris_string);
+            try {
+                qrDataUrl = await generateQrisDataUrl(inv.qris_string);
+            } catch {}
+        }
+
+        return res.json({
+            invoice: inv,
+            qr_data_url: qrDataUrl,
+            merchant_name: details.merchantName || 'Shiroko Merchant',
+            merchant_city: details.merchantCity || 'Indonesia',
+            balance_idr: req.user.balance_idr
+        });
+    } catch (err) {
+        return next(err);
+    }
+});
+
+router.post('/topup/invoices/:id/proof', proofUpload.single('proof'), async (req, res, next) => {
+    try {
+        const inv = getTopupInvoiceById(req.params.id);
+        if (!inv || inv.user_id !== req.user.id) {
+            return res.status(404).json({
+                error: { message: 'Invoice top-up tidak ditemukan.', type: 'not_found_error', code: 'invoice_not_found' }
+            });
+        }
+
+        if (!['pending', 'waiting_approval'].includes(inv.status)) {
+            return res.status(409).json({
+                error: {
+                    message: `Invoice sudah berstatus "${inv.status}".`,
+                    type: 'invalid_request_error',
+                    code: `already_${inv.status}`
+                }
+            });
+        }
+
+        if (!req.file || !req.file.buffer?.length) {
+            return res.status(400).json({
+                error: {
+                    message: 'Upload gambar screenshot bukti transfer QRIS wajib diisi.',
+                    type: 'invalid_request_error',
+                    code: 'missing_proof_image'
+                }
+            });
+        }
+
+        const mime = String(req.file.mimetype || '').toLowerCase();
+        if (!ALLOWED_PROOF_MIMES.has(mime)) {
+            return res.status(400).json({
+                error: {
+                    message: 'Format gambar harus PNG, JPG, WEBP, atau GIF.',
+                    type: 'invalid_request_error',
+                    code: 'invalid_proof_mime'
+                }
+            });
+        }
+
+        const note = String(req.body?.note || '').trim().slice(0, 300);
+        const proofDataUrl = `data:${mime};base64,${req.file.buffer.toString('base64')}`;
+
+        const submitResult = submitTopupInvoiceProof(inv.id, req.user.id, {
+            proofMime: mime,
+            proofDataUrl,
+            note,
+            botNotified: false
+        });
+        if (!submitResult?.ok) {
+            return res.status(409).json({
+                error: {
+                    message: 'Invoice tidak dapat diperbarui lagi.',
+                    type: 'invalid_request_error',
+                    code: submitResult?.reason || 'conflict'
+                }
+            });
+        }
+
+        const config = getConfig();
+        const botResult = await notifyBotTopupSubmitted(
+            {
+                invoice: submitResult.invoice,
+                proofBuffer: req.file.buffer,
+                proofMime: mime,
+                note
+            },
+            config
+        );
+
+        if (botResult.ok) {
+            updateTopupBotNotified(inv.id, true);
+            submitResult.invoice.bot_notified = true;
+        }
+
+        return res.json({
+            ok: true,
+            invoice: submitResult.invoice,
+            bot_notified: botResult.ok,
+            wa_connected: Boolean(botResult.waConnected),
+            bot_note: botResult.error || null
+        });
+    } catch (err) {
+        return next(err);
+    }
+});
+
+module.exports = router;

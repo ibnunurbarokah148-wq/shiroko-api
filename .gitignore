@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+data/*.db
+data/*.db-*
+data/*.json
+data/proofs/
+*.log

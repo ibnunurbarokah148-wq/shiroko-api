@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Shiroko Vector Logo">
+  <defs>
+    <linearGradient id="shirokoBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="52%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+    <clipPath id="artboard">
+      <rect x="0" y="0" width="512" height="512"/>
+    </clipPath>
+  </defs>
+
+  <!-- Blue Vector Background -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#shirokoBg)"/>
+
+  <g clip-path="url(#artboard)">
+    <!-- Shiroko Halo (Tilted Concentric Ring with Notches) -->
+    <g transform="translate(108 118) rotate(-32)" fill="none" stroke="#ffffff" stroke-linecap="round">
+      <ellipse cx="0" cy="0" rx="70" ry="25" stroke-width="11"/>
+      <ellipse cx="0" cy="0" rx="42" ry="13" stroke-width="8"/>
+      <line x1="-84" y1="0" x2="-58" y2="0" stroke-width="10"/>
+      <line x1="58" y1="0" x2="82" y2="0" stroke-width="10"/>
+    </g>
+
+    <!-- Pure White Side-Profile Character Silhouette -->
+    <!-- Head, Wolf Ears, Sweeping Bob Hair & Anime Side Profile -->
+    <path fill="#ffffff" d="
+      M 178 370
+      C 146 362, 114 358, 86 368
+      C 112 340, 134 324, 160 310
+      C 122 310, 92 316, 62 332
+      C 104 284, 140 246, 164 196
+      C 178 164, 194 134, 214 112
+      L 206 32
+      C 205 22, 218 18, 226 25
+      L 304 94
+      C 320 94, 336 96, 350 100
+      L 392 34
+      C 399 24, 412 28, 412 42
+      L 408 152
+      C 422 178, 428 214, 426 254
+      C 412 246, 404 234, 400 220
+      C 400 232, 398 242, 395 250
+      L 414 279
+      C 417 284, 413 290, 406 291
+      L 399 293
+      L 403 304
+      L 397 308
+      L 400 316
+      C 396 327, 384 333, 366 333
+      L 346 332
+      L 344 374
+      C 292 384, 234 382, 178 370
+      Z
+    "/>
+
+    <!-- Scarf Collar Piece (Separated cleanly from face & shoulders by negative space) -->
+    <path fill="#ffffff" d="
+      M 136 426
+      C 150 398, 184 382, 226 382
+      C 282 396, 344 396, 400 384
+      C 416 398, 426 414, 430 434
+      C 360 446, 248 446, 176 426
+      L 136 426
+      Z
+    "/>
+
+    <!-- Coat & Lower Shoulders Silhouette (Anchored flush to bottom edge) -->
+    <path fill="#ffffff" d="
+      M 116 512
+      L 124 456
+      C 150 438, 184 434, 212 442
+      L 244 512
+      Z
+    "/>
+    <path fill="#ffffff" d="
+      M 260 512
+      L 228 444
+      C 298 456, 378 454, 436 442
+      C 452 464, 462 488, 466 512
+      Z
+    "/>
+
+    <!-- Blue Negative-Space Accent: Front Wolf Ear Inner Notch -->
+    <path fill="#0284c7" d="
+      M 226 56
+      L 284 108
+      C 270 120, 254 126, 236 128
+      L 228 106
+      L 240 96
+      L 224 88
+      Z
+    "/>
+
+    <!-- Blue Negative-Space Accent: Back Wolf Ear Inner Edge -->
+    <path fill="#0284c7" d="
+      M 392 58
+      L 390 124
+      C 380 118, 370 112, 360 108
+      Z
+    "/>
+
+    <!-- Blue Negative-Space Accent: Iconic X Hairpin -->
+    <g stroke="#0284c7" stroke-width="11" stroke-linecap="round">
+      <line x1="362" y1="184" x2="390" y2="214"/>
+      <line x1="392" y1="186" x2="360" y2="212"/>
+    </g>
+
+    <!-- Blue Negative-Space Accent: Minimalist Side-Profile Eye -->
+    <path fill="#0284c7" d="
+      M 366 254
+      C 378 249, 392 252, 398 258
+      C 389 259, 382 263, 378 270
+      C 372 265, 368 260, 366 254
+      Z
+    "/>
+  </g>
+</svg>

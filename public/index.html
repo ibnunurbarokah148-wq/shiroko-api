@@ -1,0 +1,2101 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var savedScheme = localStorage.getItem('color-scheme');
+      if (savedScheme === 'light' || savedScheme === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (_) {}
+  </script>
+  <title>SHIROKO // AI Unified OpenAI, OpenRouter &amp; Anthropic Gateway</title>
+  <link rel="icon" type="image/svg+xml" href="/logo-shiroko.svg">
+  <link rel="stylesheet" href="/styles.css?v=13">
+</head>
+<body class="is-lobby">
+  <!-- Inline SVG Vector Sprite (shared across navbar, lobby, cards & dialogs) -->
+  <svg class="svg-sprite" width="0" height="0" hidden aria-hidden="true" style="display:none">
+    <symbol id="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </symbol>
+    <symbol id="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </symbol>
+    <symbol id="ico-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="7.5" cy="15.5" r="4.5"/>
+      <path d="m21 2-9.6 9.6M15.5 7.5 19 11"/>
+    </symbol>
+    <symbol id="ico-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+      <path d="M21 3v6h-6"/>
+    </symbol>
+    <symbol id="ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="9" width="13" height="13"/>
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+    </symbol>
+    <symbol id="ico-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"/>
+    </symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 6 6 18M6 6l12 12"/>
+    </symbol>
+    <symbol id="ico-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 12h14M13 5l7 7-7 7"/>
+    </symbol>
+    <symbol id="ico-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+      <polyline points="2 12 12 17 22 12"/>
+      <polyline points="2 17 12 22 22 17"/>
+    </symbol>
+    <symbol id="ico-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="16 18 22 12 16 6"/>
+      <polyline points="8 6 2 12 8 18"/>
+    </symbol>
+    <symbol id="ico-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+      <path d="m9 12 2 2 4-4"/>
+    </symbol>
+    <symbol id="ico-wallet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5z"/>
+      <path d="M16 12h5v4h-5a2 2 0 0 1 0-4z"/>
+    </symbol>
+    <symbol id="ico-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+    </symbol>
+    <symbol id="ico-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 3v18h18"/>
+      <path d="m19 9-5 5-4-4-3 3"/>
+    </symbol>
+    <symbol id="ico-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="4 17 10 11 4 5"/>
+      <line x1="12" y1="19" x2="20" y2="19"/>
+    </symbol>
+    <symbol id="ico-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>
+    </symbol>
+    <symbol id="ico-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="3" width="7" height="7"/>
+      <rect x="14" y="3" width="7" height="7"/>
+      <rect x="3" y="14" width="7" height="7"/>
+      <rect x="14" y="14" width="7" height="7"/>
+    </symbol>
+    <symbol id="ico-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <polyline points="12 7 12 12 15 15"/>
+    </symbol>
+    <symbol id="ico-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+    </symbol>
+    <symbol id="ico-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="7"/>
+      <path d="m21 21-4.35-4.35"/>
+    </symbol>
+    <symbol id="ico-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="3" y1="6" x2="21" y2="6"/>
+      <line x1="3" y1="12" x2="21" y2="12"/>
+      <line x1="3" y1="18" x2="21" y2="18"/>
+    </symbol>
+    <symbol id="ico-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+      <polyline points="16 17 21 12 16 7"/>
+      <line x1="21" y1="12" x2="9" y2="12"/>
+    </symbol>
+    <symbol id="ico-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="3" width="18" height="18"/>
+      <circle cx="8.5" cy="8.5" r="1.5"/>
+      <polyline points="21 15 16 10 5 21"/>
+    </symbol>
+    <symbol id="ico-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="6" width="14" height="12"/>
+      <polygon points="16 10 22 7 22 17 16 14 16 10"/>
+    </symbol>
+    <symbol id="ico-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="8" y1="6" x2="21" y2="6"/>
+      <line x1="8" y1="12" x2="21" y2="12"/>
+      <line x1="8" y1="18" x2="21" y2="18"/>
+      <line x1="3" y1="6" x2="3.01" y2="6"/>
+      <line x1="3" y1="12" x2="3.01" y2="12"/>
+      <line x1="3" y1="18" x2="3.01" y2="18"/>
+    </symbol>
+    <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="4" y1="21" x2="4" y2="14"/>
+      <line x1="4" y1="10" x2="4" y2="3"/>
+      <line x1="12" y1="21" x2="12" y2="12"/>
+      <line x1="12" y1="8" x2="12" y2="3"/>
+      <line x1="20" y1="21" x2="20" y2="16"/>
+      <line x1="20" y1="12" x2="20" y2="3"/>
+      <line x1="1" y1="14" x2="7" y2="14"/>
+      <line x1="9" y1="8" x2="15" y2="8"/>
+      <line x1="17" y1="16" x2="23" y2="16"/>
+    </symbol>
+    <symbol id="ico-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+      <path d="m3.3 7 8.7 5 8.7-5"/>
+      <path d="M12 22V12"/>
+    </symbol>
+    <symbol id="ico-play" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+      <polygon points="6 4 20 12 6 20 6 4"/>
+    </symbol>
+    <symbol id="ico-google" viewBox="0 0 24 24">
+      <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.58-5.15 3.58-8.83z"/>
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.87-3c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.1A12 12 0 0 0 12 24z"/>
+      <path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.37-2.29V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4-3.1z"/>
+      <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4 3.1C6.22 6.86 8.87 4.75 12 4.75z"/>
+    </symbol>
+  </svg>
+
+  <!-- Fixed Architectural Top Navbar (Lobby Only) -->
+  <header class="top-navbar navbar-scroll">
+    <div class="navbar-inner">
+      <button type="button" class="brand-link" data-nav="home">
+        <span class="brand-square" aria-hidden="true"><img src="/logo-shiroko.svg" alt="" class="brand-logo-img" width="28" height="28"></span>
+        <span class="brand-wordmark">SHIROKO <span class="brand-slash">//</span> AI</span>
+      </button>
+
+      <nav aria-label="Main navigation" class="top-nav-links">
+        <button type="button" class="nav-link-btn" data-nav="home" aria-current="page">HOME</button>
+        <button type="button" class="nav-link-btn" data-nav="models">MODELS</button>
+        <button type="button" class="nav-link-btn" data-nav="tools">TOOLS</button>
+        <button type="button" class="nav-link-btn" data-nav="playground">PLAYGROUND</button>
+        <button type="button" class="nav-link-btn" data-nav="console">CONSOLE</button>
+        <button type="button" class="nav-link-btn" data-nav="docs">DOCS</button>
+      </nav>
+
+      <div class="navbar-right">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-open-account">
+          <span class="google-icon-badge" aria-hidden="true">
+            <svg class="svg-icon" width="13" height="13"><use href="#ico-google"></use></svg>
+          </span>
+          <span id="btn-open-account-label">LOGIN</span>
+        </button>
+        <button type="button" class="btn btn-sm" id="btn-logout" hidden>SIGN OUT</button>
+      </div>
+    </div>
+
+    <nav aria-label="Mobile navigation" class="mobile-subbar">
+      <button type="button" class="nav-link-btn" data-nav="home" aria-current="page">HOME</button>
+      <button type="button" class="nav-link-btn" data-nav="models">MODELS</button>
+      <button type="button" class="nav-link-btn" data-nav="tools">TOOLS</button>
+      <button type="button" class="nav-link-btn" data-nav="playground">PLAYGROUND</button>
+      <button type="button" class="nav-link-btn" data-nav="console">CONSOLE</button>
+      <button type="button" class="nav-link-btn" data-nav="docs">DOCS</button>
+    </nav>
+  </header>
+
+  <!-- Client Dashboard Responsive Sidebar & Mobile Drawer -->
+  <div class="dash-drawer" id="dash-drawer" popover="manual" role="dialog" aria-label="Dashboard navigation">
+    <div class="dash-drawer-scroller">
+      <aside class="dash-sidebar" aria-label="Workspace sidebar">
+        <div class="dash-sidebar-head">
+          <button type="button" class="brand-link" data-nav="home">
+            <span class="brand-square" aria-hidden="true"><img src="/logo-shiroko.svg" alt="" class="brand-logo-img" width="28" height="28"></span>
+            <span class="brand-wordmark">SHIROKO <span class="brand-slash">//</span> AI</span>
+          </button>
+          <button type="button" class="icon-btn dash-drawer-close" id="btn-drawer-close" aria-label="Close navigation menu" autofocus>
+            <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-close"></use></svg>
+          </button>
+        </div>
+
+        <nav class="dash-sidebar-nav" aria-label="Dashboard sections">
+          <div class="dash-nav-group">
+            <span class="dash-nav-label">Workspace</span>
+            <button type="button" class="dash-nav-item" data-nav="console">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-grid"></use></svg>
+              <span>Ringkasan</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="keys">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-key"></use></svg>
+              <span>API Key</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="logs">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-clock"></use></svg>
+              <span>Log Request</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="models">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-layers"></use></svg>
+              <span>Model &amp; Harga</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="tools">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-box"></use></svg>
+              <span>Tools API</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="playground">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-terminal"></use></svg>
+              <span>Playground</span>
+            </button>
+          </div>
+
+          <div class="dash-nav-group">
+            <span class="dash-nav-label">Pembayaran</span>
+            <button type="button" class="dash-nav-item" data-nav="wallet">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-wallet"></use></svg>
+              <span>Dompet</span>
+            </button>
+          </div>
+
+          <div class="dash-nav-group">
+            <span class="dash-nav-label">Referensi</span>
+            <button type="button" class="dash-nav-item" data-nav="docs">
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-book"></use></svg>
+              <span>Dokumentasi API</span>
+            </button>
+            <button type="button" class="dash-nav-item" data-nav="admin" id="nav-item-admin" hidden>
+              <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-shield"></use></svg>
+              <span>Panel Admin</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="dash-sidebar-foot">
+          <div class="dash-user-chip">
+            <span class="dash-user-avatar" id="sidebar-user-avatar" aria-hidden="true">S</span>
+            <div class="dash-user-meta">
+              <strong class="dash-user-name" id="sidebar-user-name">Sensei</strong>
+              <span class="dash-user-email" id="sidebar-user-email">-</span>
+            </div>
+          </div>
+          <button type="button" class="icon-btn dash-logout-btn" id="btn-sidebar-logout" title="Sign out" aria-label="Sign out">
+            <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-logout"></use></svg>
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <main class="app-main">
+    <!-- Dashboard Workspace Sticky Breadcrumb Topbar -->
+    <div class="workspace-topbar" id="workspace-topbar">
+      <div class="ws-topbar-left">
+        <button type="button" class="icon-btn ws-menu-btn" id="btn-drawer-open" aria-label="Open workspace menu" aria-expanded="false" aria-controls="dash-drawer">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-menu"></use></svg>
+        </button>
+        <nav class="ws-breadcrumb" aria-label="Breadcrumb">
+          <span class="ws-crumb-group" id="crumb-group">Workspace</span>
+          <span class="ws-crumb-sep" aria-hidden="true">/</span>
+          <span class="ws-crumb-current" id="crumb-page">Ringkasan</span>
+        </nav>
+      </div>
+
+      <div class="ws-topbar-right">
+        <span class="nav-status-chip" id="health-chip">
+          <span class="ping-dot is-pulse" id="health-dot" aria-hidden="true"></span>
+          <span id="health-chip-text">SYNCING...</span>
+        </span>
+        <button type="button" class="icon-btn" id="btn-sync-models" title="Sync live model catalog" aria-label="Sync live model catalog">
+          <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btn-open-auth" title="Connect API Key or Admin Secret" aria-label="Connect API Key or Admin Secret">
+          <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-key"></use></svg>
+        </button>
+        <button type="button" class="ws-docs-link" data-jump="docs">
+          <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-book"></use></svg>
+          <span>Dokumentasi</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-theme-toggle" aria-label="Toggle color scheme">
+          <span class="theme-icon-light" aria-hidden="true">
+            <svg class="svg-icon" width="15" height="15"><use href="#ico-sun"></use></svg>
+          </span>
+          <span class="theme-icon-dark" aria-hidden="true">
+            <svg class="svg-icon" width="15" height="15"><use href="#ico-moon"></use></svg>
+          </span>
+          <span class="sr-only">Toggle color scheme</span>
+        </button>
+      </div>
+    </div>
+    <!-- ==================== VIEW 1: SIMPLE ARCHITECTURAL LOBBY ==================== -->
+    <section id="view-home" class="view-section">
+      <!-- Centered Hero -->
+      <div class="lobby-hero-band">
+        <div class="lobby-hero">
+          <div class="hero-badge">
+            <span class="ping-dot is-pulse" aria-hidden="true"></span>
+            <svg class="svg-icon" width="13" height="13" aria-hidden="true"><use href="#ico-spark"></use></svg>
+            <span>OPENAI, OPENROUTER &amp; ANTHROPIC COMPATIBLE</span>
+          </div>
+
+          <h1 class="lobby-headline">
+            Satu API Gateway untuk<br>
+            <span class="hero-accent-text">Semua Model AI Terbaik.</span>
+          </h1>
+
+          <p class="lobby-sub">
+            Akses ratusan model chat, coding, reasoning, vision, audio, dan image generation lewat satu API key dengan tarif IDR transparan, streaming SSE real-time, dan proteksi failover otomatis.
+          </p>
+
+          <div class="lobby-cta-row">
+            <button type="button" class="btn btn-primary btn-lg" id="btn-hero-google">
+              <span class="google-icon-badge" aria-hidden="true">
+                <svg class="svg-icon" width="14" height="14"><use href="#ico-google"></use></svg>
+              </span>
+              <span id="btn-hero-google-label">MULAI DENGAN GOOGLE</span>
+            </button>
+            <button type="button" class="btn btn-lg" data-jump="models">
+              <span>JELAJAHI MODEL</span>
+              <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+            </button>
+          </div>
+
+          <!-- Terminal Preview Card -->
+          <div class="terminal-card" aria-label="Quickstart API example">
+            <div class="terminal-head">
+              <div class="terminal-dots" aria-hidden="true">
+                <span class="t-sq t-sq-1"></span>
+                <span class="t-sq t-sq-2"></span>
+                <span class="t-sq t-sq-3"></span>
+              </div>
+              <span class="terminal-title">POST /v1/chat/completions</span>
+              <span class="copy">
+                <button
+                  type="button"
+                  class="copy-button"
+                  command="--copy"
+                  commandfor="hero-terminal-cmd"
+                  aria-label="Copy cURL command">
+                  <svg class="svg-icon icon-copy" width="14" height="14" aria-hidden="true"><use href="#ico-copy"></use></svg>
+                  <svg class="svg-icon icon-check" width="14" height="14" aria-hidden="true"><use href="#ico-check"></use></svg>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+
+            <div class="terminal-body">
+              <pre class="terminal-code" id="hero-terminal-cmd"></pre>
+              <pre class="terminal-response" aria-label="Sample JSON response"><span class="t-muted">// HTTP 200 OK · x-shiroko-route: primary</span>
+{
+  <span class="t-key">"id"</span>: <span class="t-str">"gen_94f1c8a0e2"</span>,
+  <span class="t-key">"model"</span>: <span class="t-str">"gpt-6-luna"</span>,
+  <span class="t-key">"choices"</span>: [{
+    <span class="t-key">"message"</span>: { <span class="t-key">"role"</span>: <span class="t-str">"assistant"</span>, <span class="t-key">"content"</span>: <span class="t-str">"Halo! Siap bantu ngoding &amp; otomasi AI."</span> }
+  }],
+  <span class="t-key">"usage"</span>: { <span class="t-key">"prompt_tokens"</span>: <span class="t-num">18</span>, <span class="t-key">"completion_tokens"</span>: <span class="t-num">12</span> }
+}</pre>
+            </div>
+          </div>
+
+          <!-- Compact Architectural Live Catalog Stats -->
+          <div class="hero-stats-grid lobby-stats-strip" aria-label="Gateway catalog summary">
+            <div class="hero-stat-cell">
+              <span class="hero-stat-label">TOTAL MODELS</span>
+              <strong class="hero-stat-val tabular" id="hero-stat-total">0</strong>
+              <span class="hero-stat-sub">Live catalog</span>
+            </div>
+            <div class="hero-stat-cell">
+              <span class="hero-stat-label">CHAT &amp; CODING</span>
+              <strong class="hero-stat-val tabular" id="hero-stat-chat">0</strong>
+              <span class="hero-stat-sub">LLM &amp; Reasoning</span>
+            </div>
+            <div class="hero-stat-cell">
+              <span class="hero-stat-label">IMAGE &amp; MEDIA</span>
+              <strong class="hero-stat-val tabular" id="hero-stat-image">0</strong>
+              <span class="hero-stat-sub">Gen &amp; Edit</span>
+            </div>
+            <div class="hero-stat-cell">
+              <span class="hero-stat-label">FREE MODELS</span>
+              <strong class="hero-stat-val tabular" id="hero-stat-free">0</strong>
+              <span class="hero-stat-sub">Rp0 tier</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Section 2: Features (6 Architectural Cards, Vector Icons) -->
+      <section class="lobby-section" id="lobby-features" aria-labelledby="lobby-features-title">
+        <div class="lobby-section-head">
+          <div class="eyebrow-row lobby-eyebrow">
+            <span class="ping-dot" aria-hidden="true"></span>
+            <span class="eyebrow-text">CORE CAPABILITIES</span>
+          </div>
+          <h2 class="lobby-section-title" id="lobby-features-title">Semua yang Dibutuhkan untuk Build &amp; Scale AI</h2>
+          <p class="lobby-section-desc">Infrastruktur gateway terpadu yang dirancang untuk developer, aplikasi produksi, dan workflow vibe coding.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-layers"></use></svg>
+            </div>
+            <h3 class="feature-card-title">Ratusan Model dalam Satu Endpoint</h3>
+            <p class="feature-card-desc">Gunakan model flagship GPT, Claude, Gemini, DeepSeek, Qwen, hingga image generation tanpa perlu mengelola banyak akun dan API key terpisah.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-code"></use></svg>
+            </div>
+            <h3 class="feature-card-title">OpenAI, OpenRouter &amp; Anthropic Native</h3>
+            <p class="feature-card-desc">Kompatibel langsung dengan OpenAI SDK, OpenCode, Cursor, Cline, dan Claude Code melalui <code>/v1/chat/completions</code>, <code>/v1/responses</code>, dan <code>/v1/messages</code>.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-shield"></use></svg>
+            </div>
+            <h3 class="feature-card-title">High-Availability Auto-Failover</h3>
+            <p class="feature-card-desc">Jika jalur utama mengalami gangguan atau rate limit, Shiroko Smart Router otomatis mengalihkan request ke jalur cadangan secara mulus tanpa putus.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-wallet"></use></svg>
+            </div>
+            <h3 class="feature-card-title">Tarif IDR Transparan &amp; Model Gratis</h3>
+            <p class="feature-card-desc">Semua harga model dihitung transparan dalam Rupiah per 1M token atau per request, dilengkapi puluhan model <code>:free</code> untuk eksperimen dan testing.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-zap"></use></svg>
+            </div>
+            <h3 class="feature-card-title">Streaming SSE &amp; Tool Calling Penuh</h3>
+            <p class="feature-card-desc">Dukungan penuh untuk Server-Sent Events real-time, function/tool calling, vision multimodal, audio speech/transcription, serta pelacakan token akurat.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon-box" aria-hidden="true">
+              <svg class="svg-icon" width="20" height="20"><use href="#ico-chart"></use></svg>
+            </div>
+            <h3 class="feature-card-title">Kontrol Key, Analitik &amp; Playground</h3>
+            <p class="feature-card-desc">Buat banyak API key dengan batas pengeluaran (spend limit) per key, pantau log pemakaian per generation ID, dan uji prompt langsung di browser.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Section 3: Pricing (3 Clean Architectural Tiers) -->
+      <section class="lobby-section lobby-section-alt" id="lobby-pricing" aria-labelledby="lobby-pricing-title">
+        <div class="lobby-section-head">
+          <div class="eyebrow-row lobby-eyebrow">
+            <span class="ping-dot" aria-hidden="true"></span>
+            <span class="eyebrow-text">TRANSPARENT PRICING</span>
+          </div>
+          <h2 class="lobby-section-title" id="lobby-pricing-title">Harga Simpel, Bayar Sesuai Pemakaian</h2>
+          <p class="lobby-section-desc">Tanpa biaya langganan bulanan. Saldo IDR tidak pernah hangus dan berlaku untuk seluruh model.</p>
+        </div>
+
+        <div class="pricing-grid">
+          <article class="pricing-card">
+            <div class="pricing-tier">FREE TIER</div>
+            <div class="pricing-price tabular">Rp0</div>
+            <p class="pricing-sub">Cocok untuk testing, belajar, dan proyek pribadi dengan model gratis.</p>
+            <ul class="pricing-check-list">
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Akses penuh ke semua model <code>:free</code></span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Kompatibel OpenAI, OpenRouter &amp; Claude Code</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Interactive Playground &amp; generator <code>opencode.json</code></span>
+              </li>
+            </ul>
+            <button type="button" class="btn pricing-cta" data-start-google>MULAI GRATIS</button>
+          </article>
+
+          <article class="pricing-card is-popular">
+            <div class="pricing-badge-row">
+              <span class="badge badge-accent">PALING POPULER</span>
+            </div>
+            <div class="pricing-tier">PAY AS YOU GO</div>
+            <div class="pricing-price tabular">Mulai Rp10.000</div>
+            <p class="pricing-sub">Top-up saldo IDR fleksibel untuk akses seluruh model flagship dan media.</p>
+            <ul class="pricing-check-list">
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Akses GPT, Claude, Gemini, DeepSeek &amp; Image Studio</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Saldo IDR tidak hangus dan transparan per request</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Multi API key dengan spend limit per key</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Auto-failover &amp; Generation Cost Lookup API</span>
+              </li>
+            </ul>
+            <button type="button" class="btn btn-primary pricing-cta" data-start-google>MULAI SEKARANG</button>
+          </article>
+
+          <article class="pricing-card">
+            <div class="pricing-tier">TEAM &amp; SCALE</div>
+            <div class="pricing-price tabular">Custom</div>
+            <p class="pricing-sub">Untuk aplikasi produksi, tim engineering, dan kebutuhan rate limit tinggi.</p>
+            <ul class="pricing-check-list">
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Rate limit RPM tinggi &amp; prioritas routing</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Manajemen banyak API key untuk seluruh tim</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span>Laporan pemakaian &amp; integrasi OpenAPI 3.1</span>
+              </li>
+            </ul>
+            <button type="button" class="btn pricing-cta" data-jump="models">LIHAT TARIF MODEL</button>
+          </article>
+        </div>
+
+        <div class="lobby-pricing-footer">
+          <button type="button" class="btn" data-jump="models">
+            <span>LIHAT DAFTAR HARGA PER MODEL</span>
+            <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+          </button>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== VIEW 2: MODELS DIRECTORY (MODEL & HARGA) ==================== -->
+    <section id="view-models" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Model &amp; harga</h1>
+            <p class="ws-page-sub">Tarif Pay as you go dalam Rupiah. Salin nama model untuk dipakai di API.</p>
+          </div>
+          <div class="ws-header-actions" id="models-layout-controls">
+            <button type="button" class="btn btn-sm" id="btn-models-refresh">
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+              <span>Refresh katalog</span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" data-open-create-user-key>
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-key"></use></svg>
+              <span>Buat API key</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Auth Gate when not signed in -->
+        <div class="section-card auth-gate-card" id="models-auth-gate">
+          <div class="auth-gate-inner">
+            <div class="auth-gate-icon" aria-hidden="true">
+              <svg class="svg-icon" width="22" height="22"><use href="#ico-shield"></use></svg>
+            </div>
+            <h3 class="auth-gate-title">Login Diperlukan untuk Melihat Daftar Model</h3>
+            <p class="auth-gate-desc">
+              Masuk dengan akun Google Anda terlebih dahulu untuk melihat direktori lengkap model AI, context window, dan tarif IDR.
+            </p>
+            <div class="auth-gate-actions">
+              <button type="button" class="btn btn-primary btn-lg" id="btn-models-gate-login">
+                <span class="google-icon-badge" aria-hidden="true">
+                  <svg class="svg-icon" width="14" height="14"><use href="#ico-google"></use></svg>
+                </span>
+                <span>LOGIN DENGAN GOOGLE</span>
+              </button>
+              <button type="button" class="btn btn-lg" data-jump="home">KEMBALI KE LOBBY</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="models-directory-content" class="ws-stack" hidden>
+          <!-- Section Card 1: Model yang kamu pakai / Rekomendasi -->
+          <article class="ws-section-card" id="used-models-card">
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Model yang kamu pakai</h2>
+                <p class="ws-card-sub" id="used-models-sub">30 hari terakhir · tarif sekarang</p>
+              </div>
+              <button type="button" class="ws-text-link" data-jump="logs">Rincian pemakaian</button>
+            </div>
+            <div class="ws-card-body">
+              <div class="used-models-grid" id="used-models-grid"></div>
+            </div>
+          </article>
+
+          <!-- Section Card 2: Semua model -->
+          <article class="ws-section-card">
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Semua model</h2>
+                <p class="ws-card-sub"><span id="models-shown-badge">0 model</span> · <span id="models-sync-meta">READY</span></p>
+              </div>
+              <div class="pill-group" role="group" aria-label="Models layout mode">
+                <button type="button" class="pill-btn is-active" data-models-layout="table">TABLE</button>
+                <button type="button" class="pill-btn" data-models-layout="grid">GRID</button>
+              </div>
+            </div>
+
+            <div class="ws-models-toolbar">
+              <div class="ws-toolbar-row">
+                <label class="search-input-wrap grow">
+                  <svg class="svg-icon search-input-icon" width="15" height="15" aria-hidden="true"><use href="#ico-search"></use></svg>
+                  <input type="search" id="filter-search" aria-label="Cari nama model atau ID" placeholder="Cari nama model atau ID...">
+                </label>
+
+                <label class="ws-select-field">
+                  <span class="ws-select-label">Kemampuan</span>
+                  <select id="filter-tier">
+                    <option value="">Semua kemampuan</option>
+                    <option value="ha">Auto-Failover (HA)</option>
+                    <option value="tools">Tools / Function Calling</option>
+                    <option value="vision">Vision / Gambar Input</option>
+                    <option value="reasoning">Reasoning</option>
+                  </select>
+                </label>
+
+                <label class="ws-select-field">
+                  <span class="ws-select-label">Urutkan</span>
+                  <select id="filter-sort">
+                    <option value="price_asc">Tarif terendah</option>
+                    <option value="price_desc">Tarif tertinggi</option>
+                    <option value="name_asc">Nama A-Z</option>
+                    <option value="ctx_desc">Context terbesar</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="ws-category-pills" id="category-pills" role="group" aria-label="Filter kategori model">
+                <button type="button" class="category-pill-btn is-active" data-category="">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-layers"></use></svg>
+                  <span>Semua</span>
+                  <span class="pill-count tabular" id="count-cat-all">0</span>
+                </button>
+                <button type="button" class="category-pill-btn" data-category="chat">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-list"></use></svg>
+                  <span>Per token</span>
+                  <span class="pill-count tabular" id="count-cat-chat">0</span>
+                </button>
+                <button type="button" class="category-pill-btn" data-category="image">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-image"></use></svg>
+                  <span>Gambar</span>
+                  <span class="pill-count tabular" id="count-cat-image">0</span>
+                </button>
+                <button type="button" class="category-pill-btn" data-category="embedding">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-sliders"></use></svg>
+                  <span>Embedding</span>
+                  <span class="pill-count tabular" id="count-cat-embedding">0</span>
+                </button>
+                <button type="button" class="category-pill-btn" data-category="video">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-video"></use></svg>
+                  <span>Video</span>
+                  <span class="pill-count tabular" id="count-cat-video">0</span>
+                </button>
+                <button type="button" class="category-pill-btn" data-category="free">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-spark"></use></svg>
+                  <span>Gratis</span>
+                  <span class="pill-count tabular" id="count-cat-free">0</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Table View (default) -->
+            <div id="models-table-card">
+              <div tabindex="0" role="region" aria-labelledby="models-caption" class="table-wrapper">
+                <table class="data-table models-table">
+                  <caption id="models-caption" class="sr-only">Model directory and unified IDR pricing</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Model</th>
+                      <th scope="col">Input / gambar</th>
+                      <th scope="col">Output</th>
+                      <th scope="col">Context</th>
+                      <th scope="col">Routing</th>
+                      <th scope="col">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="models-tbody">
+                    <tr><td colspan="6" class="empty-cell">Loading models...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Grid View (optional toggle) -->
+            <div class="ws-card-body" id="models-grid-wrap" hidden>
+              <div class="featured-grid" id="models-grid"></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2B: TOOLS API COLLECTION ==================== -->
+    <section id="view-tools" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header tools-page-header">
+          <div>
+            <h1 class="ws-page-title">Tools API Collection</h1>
+            <p class="ws-page-sub">Kumpulan endpoint downloader, canvas maker, remove background, stalker, anime, jaringan, dan utilitas developer siap pakai.</p>
+          </div>
+          <div class="tools-search-wrap">
+            <svg class="svg-icon tools-search-icon" width="16" height="16" aria-hidden="true"><use href="#ico-search"></use></svg>
+            <input type="search" id="tools-search-input" class="tools-search-input" placeholder="Cari fitur tools, endpoint, atau kategori..." aria-label="Cari fitur Tools API">
+          </div>
+        </div>
+
+        <div class="tools-filter-bar">
+          <div class="pill-group" id="tools-category-pills" role="group" aria-label="Filter kategori tools"></div>
+          <span class="tools-count-badge" id="tools-count-label">0 FITUR</span>
+        </div>
+
+        <div id="tools-collection-root"></div>
+
+        <div id="tools-empty-state" class="ws-card tools-empty-state" hidden>
+          <div class="ws-card-body">
+            <strong>Tidak ada fitur tools yang cocok dengan pencarian Anda.</strong>
+            <p class="muted small">Coba kata kunci lain seperti <code>tiktok</code>, <code>brat</code>, <code>removebg</code>, <code>mlbb</code>, <code>quran</code>, atau <code>dns</code>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: PLAYGROUND ==================== -->
+    <section id="view-playground" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Playground</h1>
+            <p class="ws-page-sub">Uji streaming SSE, tool calling, auto-fallback, image generation, dan seluruh endpoint Tools API langsung dari browser.</p>
+          </div>
+          <div class="pill-group" role="group" aria-label="Playground mode">
+            <button type="button" class="pill-btn is-active" data-pg-mode="chat">CHAT &amp; TOOLS</button>
+            <button type="button" class="pill-btn" data-pg-mode="image">IMAGE STUDIO</button>
+            <button type="button" class="pill-btn" data-pg-mode="tools">TOOLS API</button>
+          </div>
+        </div>
+
+        <!-- Chat & Tools -->
+        <div id="pg-chat-panel" class="playground-grid">
+          <article class="section-card">
+            <div class="section-card-head">
+              <div class="section-icon-box" aria-hidden="true">
+                <svg class="svg-icon" width="15" height="15"><use href="#ico-terminal"></use></svg>
+              </div>
+              <div class="section-card-titles">
+                <span class="section-card-title">Request Configuration</span>
+                <span class="section-card-subtitle">POST /v1/chat/completions</span>
+              </div>
+            </div>
+            <form id="pg-chat-form" class="section-card-body stack-form">
+              <label class="field">
+                <span class="field-label">Model ID / Alias</span>
+                <input type="text" id="pg-chat-model" list="chat-model-datalist" value="gpt-6-luna:free" required placeholder="gpt-6-luna:free atau claude-haiku-4.5">
+                <datalist id="chat-model-datalist"></datalist>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Max Tokens</span>
+                <input type="number" id="pg-chat-max-tokens" value="1024" min="16" max="32768">
+              </label>
+
+              <div class="toggle-row">
+                <label class="checkbox-field">
+                  <input type="checkbox" id="pg-chat-stream" checked>
+                  <span>Stream SSE</span>
+                </label>
+                <label class="checkbox-field">
+                  <input type="checkbox" id="pg-chat-tools">
+                  <span>Sample Tools (ping, get_time)</span>
+                </label>
+              </div>
+
+              <label class="field">
+                <span class="field-label">System Prompt</span>
+                <textarea id="pg-chat-system" rows="2" placeholder="You are a helpful coding assistant."></textarea>
+              </label>
+
+              <label class="field">
+                <span class="field-label">User Prompt</span>
+                <textarea id="pg-chat-prompt" rows="5" required>Buatkan fungsi TypeScript singkat untuk retry fetch dengan exponential backoff.</textarea>
+              </label>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="pg-chat-send">SEND REQUEST</button>
+                <button type="button" class="btn btn-danger" id="pg-chat-stop" disabled>STOP STREAM</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="section-card">
+            <div class="telemetry-strip" id="pg-chat-telemetry">
+              <div class="telemetry-cell"><span>Model</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Route</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Fallback</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Cost</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Latency</span><strong>-</strong></div>
+            </div>
+            <div class="section-card-body">
+              <div class="field">
+                <span class="field-label">Assistant Response</span>
+                <pre id="pg-chat-output" class="code-output">Output akan muncul di sini...</pre>
+              </div>
+              <div class="field" id="pg-tool-calls-wrap" hidden>
+                <span class="field-label">Tool Calls Payload</span>
+                <pre id="pg-tool-calls-output" class="code-output"></pre>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Image Studio -->
+        <div id="pg-image-panel" class="playground-grid" hidden>
+          <article class="section-card">
+            <div class="section-card-head">
+              <div class="section-icon-box" aria-hidden="true">IMG</div>
+              <div class="section-card-titles">
+                <span class="section-card-title">Image Generation</span>
+                <span class="section-card-subtitle">POST /v1/images/generations</span>
+              </div>
+            </div>
+            <form id="pg-image-form" class="section-card-body stack-form">
+              <label class="field">
+                <span class="field-label">Image Model ID</span>
+                <input type="text" id="pg-image-model" list="image-model-datalist" value="flux.1-schnell:free" required>
+                <datalist id="image-model-datalist"></datalist>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Size</span>
+                <select id="pg-image-size">
+                  <option value="1024x1024">1024x1024 (Square)</option>
+                  <option value="1024x1536">1024x1536 (Portrait)</option>
+                  <option value="1536x1024">1536x1024 (Landscape)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Prompt</span>
+                <textarea id="pg-image-prompt" rows="5" required>futuristic anime cyber city at sunset, crisp clean lighting, high detail</textarea>
+              </label>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="pg-image-send">GENERATE IMAGE</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="section-card">
+            <div class="telemetry-strip" id="pg-image-telemetry">
+              <div class="telemetry-cell"><span>Model</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Route</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Fallback</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Cost</span><strong>-</strong></div>
+              <div class="telemetry-cell"><span>Latency</span><strong>-</strong></div>
+            </div>
+            <div class="section-card-body">
+              <div class="image-stage" id="pg-image-stage">
+                <p class="muted mono small">Hasil generate gambar akan tampil di sini.</p>
+              </div>
+              <div class="form-actions">
+                <a id="pg-image-download" class="btn" download="shiroko-generated.png" hidden>DOWNLOAD PNG</a>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Tools API Interactive Playground -->
+        <div id="pg-tools-panel" class="playground-grid" hidden>
+          <article class="section-card">
+            <div class="section-card-head">
+              <div class="section-icon-box" aria-hidden="true">
+                <svg class="svg-icon" width="15" height="15"><use href="#ico-box"></use></svg>
+              </div>
+              <div class="section-card-titles">
+                <span class="section-card-title">Tools Request Builder</span>
+                <span class="section-card-subtitle" id="pg-tool-endpoint-subtitle">GET /v1/tools/maker/brat</span>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-back-to-tools">ALL TOOLS</button>
+            </div>
+
+            <form id="pg-tool-form" class="section-card-body stack-form">
+              <label class="field">
+                <span class="field-label">FEATURE</span>
+                <select id="pg-tool-select"></select>
+              </label>
+
+              <div class="pg-tool-desc-box" id="pg-tool-desc-box">
+                <div class="pg-tool-desc-top">
+                  <span class="tool-badge tool-badge-get" id="pg-tool-method-badge">GET</span>
+                  <span class="tool-badge tool-badge-local" id="pg-tool-output-badge">PNG</span>
+                  <span class="tool-badge tool-badge-media" id="pg-tool-cost-badge">Rp0 / GRATIS</span>
+                </div>
+                <p class="small muted" id="pg-tool-desc-text">Pilih fitur dari daftar atau dari halaman Tools API.</p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="pg-tool-apikey">API KEY</label>
+                <div class="pg-apikey-row">
+                  <input type="password" id="pg-tool-apikey" autocomplete="off" placeholder="Otomatis dari key aktif atau tempel sk-shiroko-...">
+                  <button type="button" class="btn btn-sm" id="btn-pg-tool-connect">CONNECT KEY</button>
+                </div>
+                <span class="field-hint">Menggunakan API key aktif di browser, atau tempel key langsung untuk pengujian cepat.</span>
+              </div>
+
+              <div id="pg-tool-params-wrap" class="stack-form"></div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="pg-tool-exec">
+                  <svg class="svg-icon" width="13" height="13" aria-hidden="true"><use href="#ico-play"></use></svg>
+                  <span>EXECUTE REQUEST</span>
+                </button>
+                <button type="button" class="btn" id="btn-pg-tool-fill">ISI CONTOH</button>
+                <button type="button" class="btn" id="btn-pg-tool-copy-url">COPY URL</button>
+              </div>
+            </form>
+          </article>
+
+          <div class="pg-tools-right-col">
+            <article class="section-card">
+              <div class="tabs-shell">
+                <div class="pg-code-head">
+                  <div class="tablist pg-code-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Tools API code snippets">
+                    <button type="button" role="tab" class="tab-btn" id="pg-tab-curl" aria-selected="true" focusgroupstart>cURL</button>
+                    <button type="button" role="tab" class="tab-btn" id="pg-tab-node" aria-selected="false">Node.js (fetch)</button>
+                    <button type="button" role="tab" class="tab-btn" id="pg-tab-python" aria-selected="false">Python (requests)</button>
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btn-pg-tool-copy-code">COPY CODE</button>
+                </div>
+                <div role="tabpanel" aria-labelledby="pg-tab-curl" tabindex="0">
+                  <div class="tabpanel-inner">
+                    <pre id="pg-tool-code-curl" class="code-output pg-code-pre"></pre>
+                  </div>
+                </div>
+                <div role="tabpanel" aria-labelledby="pg-tab-node" hidden="until-found">
+                  <div class="tabpanel-inner">
+                    <pre id="pg-tool-code-node" class="code-output pg-code-pre"></pre>
+                  </div>
+                </div>
+                <div role="tabpanel" aria-labelledby="pg-tab-python" hidden="until-found">
+                  <div class="tabpanel-inner">
+                    <pre id="pg-tool-code-python" class="code-output pg-code-pre"></pre>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="section-card" id="pg-tool-response-card">
+              <div class="section-card-head">
+                <div class="section-card-titles">
+                  <span class="section-card-title">Response &amp; Preview</span>
+                  <div class="pg-tool-resp-badges">
+                    <span class="tool-badge tool-badge-local" id="pg-tool-status">READY</span>
+                    <span class="tool-badge tool-badge-local" id="pg-tool-latency">0ms</span>
+                    <span class="tool-badge tool-badge-get" id="pg-tool-cost">Rp0</span>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="button" class="btn btn-sm" id="btn-pg-tool-copy-resp">COPY RESPONSE</button>
+                  <a id="btn-pg-tool-download" class="btn btn-primary btn-sm" download="shiroko-tool-output" hidden>DOWNLOAD</a>
+                </div>
+              </div>
+              <div class="section-card-body stack-form">
+                <div id="pg-tool-media-wrap" class="pg-tool-media-wrap" hidden>
+                  <img id="pg-tool-media-img" class="pg-tool-media-img" alt="Tool visual output preview" hidden>
+                  <audio id="pg-tool-media-audio" class="pg-tool-audio" controls hidden></audio>
+                  <span class="muted mono small" id="pg-tool-media-meta"></span>
+                </div>
+                <pre id="pg-tool-response-pre" class="code-output pg-resp-pre">Pilih fitur atau klik EXECUTE REQUEST untuk melihat respons live di sini...</pre>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: RINGKASAN (CLIENT DASHBOARD) ==================== -->
+    <section id="view-console" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title" id="console-greeting">Ringkasan</h1>
+            <p class="ws-page-sub" id="console-date">Ringkasan saldo dompet, API key aktif, dan aktivitas gateway Anda.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-sm" data-jump="models">
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-layers"></use></svg>
+              <span>Model &amp; harga</span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" data-open-create-user-key>
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-key"></use></svg>
+              <span>Buat API key</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ws-stack">
+          <div class="ws-kpi-grid" aria-label="Ringkasan akun">
+            <div class="stat-tile">
+              <span class="stat-tile-label">SALDO DOMPET</span>
+              <strong class="stat-tile-val tabular" id="kpi-user-balance">Rp0</strong>
+              <span class="stat-tile-cap" id="kpi-user-usage">0 req · 0 tok</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">API KEY AKTIF</span>
+              <strong class="stat-tile-val tabular" id="kpi-user-keys-count">0</strong>
+              <span class="stat-tile-cap">Key pribadi terdaftar</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">TOTAL PEMAKAIAN</span>
+              <strong class="stat-tile-val tabular" id="kpi-user-total-billed">Rp0</strong>
+              <span class="stat-tile-cap">Akumulasi tagihan IDR</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">MODEL TERSEDIA</span>
+              <strong class="stat-tile-val tabular" id="kpi-catalog-total">0</strong>
+              <span class="stat-tile-cap">Siap pakai dalam katalog</span>
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <article class="ws-section-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Aktivitas Request Terbaru</h2>
+                  <p class="ws-card-sub">5 permintaan terakhir dari API key Anda</p>
+                </div>
+                <button type="button" class="ws-text-link" data-jump="logs">Lihat semua</button>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="overview-recent-caption" class="table-wrapper compact-table">
+                <table class="data-table usage-table">
+                  <caption id="overview-recent-caption" class="sr-only">Recent account request activity</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Model</th>
+                      <th scope="col">Tokens</th>
+                      <th scope="col">Biaya</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-recent-tbody">
+                    <tr><td colspan="4" class="empty-cell">Belum ada aktivitas request.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="ws-section-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Endpoint API Gateway</h2>
+                  <p class="ws-card-sub">Kompatibel OpenAI SDK, OpenRouter, &amp; Claude Code</p>
+                </div>
+                <button type="button" class="ws-text-link" data-jump="docs">Panduan setup</button>
+              </div>
+              <div class="ws-card-body">
+                <div class="endpoint-list" id="console-endpoints-list"></div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: API KEY MANAGEMENT ==================== -->
+    <section id="view-keys" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">API Key</h1>
+            <p class="ws-page-sub">Buat, kelola batas kredit (spend limit), dan pantau API key pribadi Anda.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-create-user-key">
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-key"></use></svg>
+              <span>Buat API key</span>
+            </button>
+          </div>
+        </div>
+
+        <article class="ws-section-card" id="user-keys-card">
+          <div class="ws-card-head">
+            <div>
+              <h2 class="ws-card-title">Daftar API Key Pribadi</h2>
+              <p class="ws-card-sub" id="user-keys-hint">Sign in dengan akun Google untuk membuat &amp; mengelola API key Anda sendiri.</p>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="user-keys-table-caption" class="table-wrapper">
+            <table class="data-table keys-table">
+              <caption id="user-keys-table-caption" class="sr-only">My account API keys list</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name &amp; ID</th>
+                  <th scope="col">Key Prefix</th>
+                  <th scope="col">Usage / Limit</th>
+                  <th scope="col">RPM Limit</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="user-keys-tbody">
+                <tr><td colspan="6" class="empty-cell">Belum ada API key. Klik "Buat API key" untuk membuat key pertama Anda.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 6: LOG REQUEST ==================== -->
+    <section id="view-logs" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Log Request</h1>
+            <p class="ws-page-sub">Riwayat penggunaan token, biaya IDR, status HTTP, dan latensi per request.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-sm" id="btn-refresh-logs">
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+              <span>Refresh Log</span>
+            </button>
+          </div>
+        </div>
+
+        <article class="ws-section-card">
+          <div class="ws-card-head">
+            <div>
+              <h2 class="ws-card-title">Riwayat Pemakaian</h2>
+              <p class="ws-card-sub" id="user-usage-hint">Menampilkan 50 request terakhir Anda.</p>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="usage-table-caption" class="table-wrapper">
+            <table class="data-table usage-table">
+              <caption id="usage-table-caption" class="sr-only">Recent API key usage logs</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Model</th>
+                  <th scope="col">Route</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Cost (IDR)</th>
+                  <th scope="col">Status / Latency</th>
+                </tr>
+              </thead>
+              <tbody id="usage-logs-tbody">
+                <tr><td colspan="6" class="empty-cell">Belum ada data usage.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 7: DOMPET (WALLET + PAYG QRIS TOP-UP) ==================== -->
+    <section id="view-wallet" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Dompet</h1>
+            <p class="ws-page-sub">Top-up saldo PAYG via QRIS, kirim bukti transfer untuk verifikasi admin, dan pantau riwayat invoice.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-sm" id="btn-refresh-wallet">
+              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+              <span>Refresh Dompet</span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" data-open-create-user-key">Buat API key</button>
+          </div>
+        </div>
+
+        <div class="ws-stack">
+          <div class="ws-kpi-grid">
+            <div class="stat-tile">
+              <span class="stat-tile-label">SALDO SAAT INI</span>
+              <strong class="stat-tile-val tabular" id="wallet-balance-val">Rp0</strong>
+              <span class="stat-tile-cap">Berlaku seumur hidup tanpa kadaluarsa</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">TOTAL TAGIHAN</span>
+              <strong class="stat-tile-val tabular" id="wallet-billed-val">Rp0</strong>
+              <span class="stat-tile-cap">Akumulasi pemakaian seluruh key</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">TOTAL REQUEST</span>
+              <strong class="stat-tile-val tabular" id="wallet-requests-val">0</strong>
+              <span class="stat-tile-cap">Permintaan API tercatat</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">AKUN GOOGLE</span>
+              <strong class="stat-tile-val ws-email-val" id="wallet-email-val">-</strong>
+              <span class="stat-tile-cap">Terhubung via OAuth 2.0</span>
+            </div>
+          </div>
+
+          <div class="wallet-topup-grid">
+            <!-- Left Card: Create QRIS Top-Up Invoice -->
+            <article class="ws-section-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Top-Up Saldo PAYG (QRIS)</h2>
+                  <p class="ws-card-sub" id="topup-config-sub">Scan QRIS dinamis dari E-Wallet atau Mobile Banking apa saja.</p>
+                </div>
+              </div>
+              <form id="topup-create-form" class="ws-card-body stack-form">
+                <div class="field">
+                  <span class="field-label">Pilih Nominal Cepat</span>
+                  <div class="preset-grid" id="topup-presets">
+                    <button type="button" class="preset-btn" data-topup-preset="10000">Rp10.000</button>
+                    <button type="button" class="preset-btn" data-topup-preset="25000">Rp25.000</button>
+                    <button type="button" class="preset-btn" data-topup-preset="50000">Rp50.000</button>
+                    <button type="button" class="preset-btn" data-topup-preset="100000">Rp100.000</button>
+                    <button type="button" class="preset-btn" data-topup-preset="250000">Rp250.000</button>
+                  </div>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">Nominal Top-Up (IDR)</span>
+                  <input type="number" id="topup-amount-input" min="5000" max="5000000" step="1000" value="25000" required>
+                </label>
+
+                <p class="muted small" id="topup-flow-note">
+                  Setelah scan QRIS, upload screenshot bukti transfer agar bot meneruskan laporan ke Admin untuk di-ACC. Saldo otomatis masuk setelah disetujui.
+                </p>
+
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-create-topup">
+                    <span>Buat Invoice QRIS</span>
+                    <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+                  </button>
+                </div>
+              </form>
+            </article>
+
+            <!-- Right Card: Active QRIS Payment & Proof Upload -->
+            <article class="ws-section-card" id="active-qris-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Pembayaran QRIS Aktif</h2>
+                  <p class="ws-card-sub" id="qris-merchant">Shiroko Merchant</p>
+                </div>
+                <span class="badge" id="qris-status-badge" hidden>PENDING</span>
+              </div>
+
+              <div class="ws-card-body" id="qris-empty-state">
+                <p class="muted small">
+                  Pilih nominal di sebelah kiri lalu klik <strong>Buat Invoice QRIS</strong>, atau klik tombol <strong>Bayar / Lihat QR</strong> pada riwayat invoice di bawah.
+                </p>
+              </div>
+
+              <div class="ws-card-body stack-form" id="qris-active-box" hidden>
+                <div class="qris-card-layout">
+                  <div class="qris-qr-frame">
+                    <img id="qris-qr-img" src="" alt="QRIS Payment Code">
+                  </div>
+                  <div class="qris-meta-list">
+                    <div class="qris-meta-row">
+                      <span>Invoice ID</span>
+                      <code id="qris-invoice-id">-</code>
+                    </div>
+                    <div class="qris-meta-row">
+                      <span>Nominal Saldo</span>
+                      <strong class="tabular" id="qris-base-amount">Rp0</strong>
+                    </div>
+                    <div class="qris-meta-row" id="qris-unique-row" hidden>
+                      <span>Kode Unik</span>
+                      <strong class="tabular" id="qris-unique-amount">+Rp0</strong>
+                    </div>
+                    <div class="qris-meta-row is-total">
+                      <span>Total Transfer</span>
+                      <strong class="tabular" id="qris-total-amount">Rp0</strong>
+                    </div>
+                    <div class="qris-meta-row">
+                      <span>Berlaku Hingga</span>
+                      <span class="mono small" id="qris-expires-at">-</span>
+                    </div>
+                    <div class="form-actions">
+                      <button type="button" class="btn btn-sm" id="btn-copy-qris-str">Salin String QRIS</button>
+                      <button type="button" class="btn btn-sm" id="btn-check-topup-status">Cek Status</button>
+                    </div>
+                  </div>
+                </div>
+
+                <form id="topup-proof-form" class="qris-proof-form stack-form">
+                  <label class="field">
+                    <span class="field-label">Upload Screenshot Bukti Transfer QRIS</span>
+                    <input type="file" id="topup-proof-file" accept="image/png,image/jpeg,image/webp,image/gif" required>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Catatan (Opsional)</span>
+                    <input type="text" id="topup-proof-note" placeholder="Misal: Transfer dari DANA a.n. Budi pukul 23:10">
+                  </label>
+                  <div class="form-actions">
+                    <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-topup-proof">Kirim Bukti Pembayaran</button>
+                    <span class="muted small" id="topup-proof-feedback"></span>
+                  </div>
+                </form>
+              </div>
+            </article>
+          </div>
+
+          <!-- Top-Up History Table -->
+          <article class="ws-section-card">
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Riwayat Invoice Top-Up</h2>
+                <p class="ws-card-sub">Daftar permintaan pengisian saldo PAYG Anda</p>
+              </div>
+              <button type="button" class="ws-text-link" data-jump="logs">Rincian pemakaian</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="wallet-invoices-caption" class="table-wrapper">
+              <table class="data-table">
+                <caption id="wallet-invoices-caption" class="sr-only">Pay as you go QRIS top-up invoice history</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Invoice</th>
+                    <th scope="col">Nominal</th>
+                    <th scope="col">Total Transfer</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Dibuat</th>
+                    <th scope="col">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="wallet-invoices-tbody">
+                  <tr><td colspan="6" class="empty-cell">Belum ada riwayat invoice top-up.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 8: DOCS (DOKUMENTASI API PLATFORM LENGKAP) ==================== -->
+    <section id="view-docs" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Dokumentasi API Platform</h1>
+            <p class="ws-page-sub">Panduan lengkap autentikasi, endpoint OpenAI/OpenRouter/Anthropic, Vibe Coding, penagihan IDR, dan kode error.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-sm" data-jump="models">Lihat Daftar Model</button>
+            <button type="button" class="btn btn-primary btn-sm" data-open-create-user-key">Buat API key</button>
+          </div>
+        </div>
+
+        <article class="section-card">
+          <div class="tabs-shell" data-tabs-group="docs">
+            <div class="tablist" role="tablist" aria-label="Platform API documentation">
+              <button type="button" role="tab" id="tab-quickstart" aria-selected="true">QUICKSTART &amp; AUTH</button>
+              <button type="button" role="tab" id="tab-endpoints" aria-selected="false">SEMUA ENDPOINT API</button>
+              <button type="button" role="tab" id="tab-opencode" aria-selected="false">VIBE CODING &amp; IDE</button>
+              <button type="button" role="tab" id="tab-tools-api" aria-selected="false">TOOLS &amp; DOWNLOADER API</button>
+              <button type="button" role="tab" id="tab-billing-errors" aria-selected="false">BILLING, LIMITS &amp; ERRORS</button>
+            </div>
+
+            <div class="section-card-body">
+              <!-- DOCS TAB 1: QUICKSTART & AUTH -->
+              <div role="tabpanel" aria-labelledby="tab-quickstart" tabindex="0">
+                <div class="tabpanel-inner ws-stack">
+                  <div class="docs-info-grid">
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">BASE URL UTAMA</span>
+                      <code id="doc-base-v1">/v1</code>
+                      <p class="muted small">Kompatibel langsung dengan OpenAI SDK, OpenRouter, &amp; Anthropic (`/v1/messages`).</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">AUTENTIKASI</span>
+                      <code>Authorization: Bearer sk-shiroko-...</code>
+                      <p class="muted small">Mendukung juga header <code>x-api-key: sk-shiroko-...</code> untuk klien Anthropic.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">OPENAPI 3.1 SPEC</span>
+                      <code id="doc-openapi-url">/openapi.json</code>
+                      <p class="muted small">Skema mesin penuh untuk import ke Postman, Insomnia, atau SDK generator.</p>
+                    </div>
+                  </div>
+
+                  <div class="docs-code-block">
+                    <div class="docs-code-head">
+                      <strong>1. cURL Quickstart (Chat Completions)</strong>
+                      <button type="button" class="btn btn-sm" data-copy-target="doc-curl-pre">COPY CURL</button>
+                    </div>
+                    <pre id="doc-curl-pre" class="code-output"></pre>
+                  </div>
+
+                  <div class="two-col-grid">
+                    <div class="docs-code-block">
+                      <div class="docs-code-head">
+                        <strong>2. Node.js / TypeScript (OpenAI SDK)</strong>
+                        <button type="button" class="btn btn-sm" data-copy-target="doc-node-pre">COPY NODE</button>
+                      </div>
+                      <pre id="doc-node-pre" class="code-output"></pre>
+                    </div>
+
+                    <div class="docs-code-block">
+                      <div class="docs-code-head">
+                        <strong>3. Python (OpenAI SDK)</strong>
+                        <button type="button" class="btn btn-sm" data-copy-target="doc-python-pre">COPY PYTHON</button>
+                      </div>
+                      <pre id="doc-python-pre" class="code-output"></pre>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 class="ws-card-title">Header Respons Gateway</h3>
+                    <div tabindex="0" role="region" aria-label="Gateway response headers" class="table-wrapper">
+                      <table class="data-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Header</th>
+                            <th scope="col">Deskripsi</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr><th><code>x-shiroko-generation-id</code></th><td>ID unik setiap transaksi (`gen_...`) untuk query rincian di <code>GET /v1/generation?id=...</code></td></tr>
+                          <tr><th><code>x-shiroko-model</code></th><td>Canonical model ID yang benar-benar dieksekusi oleh router</td></tr>
+                          <tr><th><code>x-shiroko-route</code></th><td>Jalur eksekusi (<code>primary</code> atau <code>failover</code> saat auto-failover aktif)</td></tr>
+                          <tr><th><code>x-shiroko-cost-idr</code></th><td>Biaya aktual request dalam Rupiah (IDR) yang dipotong dari saldo dompet</td></tr>
+                          <tr><th><code>X-RateLimit-Limit / Remaining / Reset</code></th><td>Batas RPM per API key, sisa kuota menit berjalan, dan waktu reset</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- DOCS TAB 2: ALL ENDPOINTS -->
+              <div role="tabpanel" aria-labelledby="tab-endpoints" hidden="until-found">
+                <div class="tabpanel-inner ws-stack">
+                  <div tabindex="0" role="region" aria-label="Complete API endpoint reference" class="table-wrapper">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Method &amp; Path</th>
+                          <th scope="col">Protokol / Fungsi</th>
+                          <th scope="col">Billing</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><th><code>GET /v1/models</code></th><td>Daftar seluruh model + metadata context, parameter didukung, &amp; harga</td><td>Gratis</td></tr>
+                        <tr><th><code>GET /v1/models/{id}</code></th><td>Detail satu model (mendukung ID berslash seperti <code>anthropic/claude-sonnet-4.5</code>)</td><td>Gratis</td></tr>
+                        <tr><th><code>POST /v1/chat/completions</code></th><td>Chat, reasoning, vision multimodal, tool calling, &amp; streaming SSE (<code>stream: true</code>)</td><td>Per token / Gratis (<code>:free</code>)</td></tr>
+                        <tr><th><code>POST /v1/completions</code></th><td>Legacy text completions (non-stream &amp; SSE)</td><td>Per token</td></tr>
+                        <tr><th><code>POST /v1/responses</code></th><td>OpenAI Responses API terbaru</td><td>Per token</td></tr>
+                        <tr><th><code>POST /v1/messages</code></th><td>Native Anthropic Messages API untuk Claude Code &amp; SDK Anthropic (dengan prompt cache)</td><td>Per token + Cache</td></tr>
+                        <tr><th><code>POST /v1/messages/count_tokens</code></th><td>Hitung estimasi input token sebelum mengirim prompt Anthropic</td><td>Gratis</td></tr>
+                        <tr><th><code>POST /v1/embeddings</code></th><td>Generate vector embeddings untuk RAG dan pencarian semantik</td><td>Per token</td></tr>
+                        <tr><th><code>POST /v1/images/generations</code></th><td>Generate gambar AI termasuk model kurasi anime &amp; realisme (<code>animagine-xl-4</code>, <code>juggernaut-xl</code> Rp83; <code>nova-anime-xl</code>, <code>noobai-xl</code>, <code>fabricated-xl</code> Rp104; serta <code>anima-turbo:free</code> Rp0)</td><td>Per gambar x <code>n</code> / Gratis (<code>:free</code>)</td></tr>
+                        <tr><th><code>POST /v1/images/edits</code></th><td>Edit gambar / inpainting via <code>multipart/form-data</code></td><td>Per request</td></tr>
+                        <tr><th><code>POST /v1/audio/speech</code></th><td>Text-to-Speech (TTS) menghasilkan file audio MP3/WAV</td><td>Per request / karakter</td></tr>
+                        <tr><th><code>POST /v1/audio/transcriptions</code></th><td>Speech-to-Text (STT) transkripsi audio via <code>multipart/form-data</code></td><td>Per request / detik</td></tr>
+                        <tr><th><code>GET /v1/auth/key</code> &amp; <code>/v1/credits</code></th><td>Cek info key, limit kredit, sisa saldo, &amp; status free tier (juga tersedia di <code>/api/v1/*</code>)</td><td>Gratis</td></tr>
+                        <tr><th><code>GET /v1/generation?id=gen_...</code></th><td>Audit penggunaan token, cache read, biaya IDR/USD, dan latensi berdasarkan ID generasi</td><td>Gratis</td></tr>
+                        <tr><th><code>GET /v1/dashboard/billing/subscription</code> &amp; <code>usage</code></th><td>Ringkasan akun billing dan breakdown biaya harian untuk klien SDK</td><td>Gratis</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="docs-code-block">
+                    <div class="docs-code-head">
+                      <strong>Contoh Payload Lanjutan (Streaming Tools, Images, Audio, &amp; Generation Lookup)</strong>
+                      <button type="button" class="btn btn-sm" data-copy-target="doc-endpoints-pre">COPY EXAMPLES</button>
+                    </div>
+                    <pre id="doc-endpoints-pre" class="code-output"></pre>
+                  </div>
+                </div>
+              </div>
+
+              <!-- DOCS TAB 3: VIBE CODING & IDE -->
+              <div role="tabpanel" aria-labelledby="tab-opencode" hidden="until-found">
+                <div class="tabpanel-inner ws-stack">
+                  <div>
+                    <div class="panel-toolbar">
+                      <p class="muted small">Generate live <code>opencode.json</code> berisi seluruh chat model yang tersinkron.</p>
+                      <div class="form-actions">
+                        <button type="button" class="btn btn-sm" id="btn-fetch-opencode">REFRESH CONFIG</button>
+                        <button type="button" class="btn btn-sm" id="btn-copy-opencode">COPY JSON</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-download-opencode">DOWNLOAD OPENCODE.JSON</button>
+                      </div>
+                    </div>
+                    <pre id="opencode-config-pre" class="code-output">Sign in dengan Google atau Connect API Key lalu klik "REFRESH CONFIG" untuk memuat opencode.json...</pre>
+                  </div>
+
+                  <div class="two-col-grid">
+                    <div class="docs-code-block">
+                      <div class="docs-code-head">
+                        <strong>Cursor / Cline / Roo Code (OpenAI Compatible)</strong>
+                        <button type="button" class="btn btn-sm" data-copy-target="cursor-snippet-pre">COPY JSON</button>
+                      </div>
+                      <pre id="cursor-snippet-pre" class="code-output"></pre>
+                    </div>
+
+                    <div class="docs-code-block">
+                      <div class="docs-code-head">
+                        <strong>Claude Code CLI (/v1/messages)</strong>
+                        <button type="button" class="btn btn-sm" data-copy-target="claude-snippet-pre">COPY ENV</button>
+                      </div>
+                      <pre id="claude-snippet-pre" class="code-output"></pre>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- DOCS TAB 4: TOOLS & DOWNLOADER API -->
+              <div role="tabpanel" aria-labelledby="tab-tools-api" hidden="until-found">
+                <div class="tabpanel-inner ws-stack">
+                  <div class="docs-info-grid">
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">TOOLS CATALOG</span>
+                      <code>GET /v1/tools</code>
+                      <p class="muted small">Mendukung method <code>GET</code> (query params) maupun <code>POST</code> (JSON body) dengan autentikasi API key standar.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">AUTO DOWNLOADER</span>
+                      <code>GET /v1/tools/dl?url=...</code>
+                      <p class="muted small">Deteksi otomatis untuk TikTok, Instagram, YouTube, X/Twitter, Facebook, Pinterest, Spotify, MediaFire, dan CapCut.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">AI IMAGE HUB (SDXL / COMMUNITY)</span>
+                      <code>animagine-xl-4 / anima-turbo:free</code>
+                      <p class="muted small">Model kurasi berbayar per gambar (<code>animagine-xl-4</code>, <code>juggernaut-xl</code> mulai Rp83; <code>nova-anime-xl</code>, <code>noobai-xl</code>, <code>fabricated-xl</code> Rp104) serta antrean gratis <code>anima-turbo:free</code> (Rp0) di <code>POST /v1/images/generations</code>.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">TOOLS PRICING (IDR)</span>
+                      <code>Rp0,5 - Rp3 / request</code>
+                      <p class="muted small">Tarif transparan berbasis Rupiah: <code>Rp0,5</code> (Lokal/Dev/QR), <code>Rp1</code> (Downloader/Canvas/Stalker/Anime/Info), <code>Rp2</code> (Image Filter &amp; TTS MP3), dan <code>Rp3</code> (AI RemoveBG).</p>
+                    </div>
+                  </div>
+
+                  <div tabindex="0" role="region" aria-label="Tools API endpoints reference" class="table-wrapper">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Endpoint</th>
+                          <th scope="col">Parameter Utama</th>
+                          <th scope="col">Fungsi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><th><code>GET|POST /v1/tools/dl</code></th><td><code>url</code>, opsional <code>platform</code></td><td>Download / metadata media TikTok (no-WM &amp; slide), IG, YT, X, FB, Pinterest, Spotify, MediaFire, CapCut</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/pinterest/search</code></th><td><code>q</code>, <code>limit</code></td><td>Cari daftar gambar HD Pinterest berdasarkan kata kunci</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/qr</code></th><td><code>text</code>, <code>format=json|png</code></td><td>Generate QR Code sebagai data URL JSON atau file gambar PNG langsung</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/math</code></th><td><code>expr</code></td><td>Kalkulator ekspresi matematika aman (trig, log, pangkat, konstanta)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/unit</code></th><td><code>value</code>, <code>from</code>, <code>to</code></td><td>Konversi panjang, massa, waktu, data byte, dan suhu (C/F/K)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/translate</code></th><td><code>text</code>, <code>to</code>, <code>from</code></td><td>Terjemahan teks multi-bahasa dengan jalur cadangan otomatis</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/wiki</code> &amp; <code>kbbi</code></th><td><code>q</code> / <code>word</code></td><td>Ringkasan artikel Wikipedia &amp; entri definisi resmi KBBI</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/weather</code>, <code>bmkg</code>, <code>sholat</code></th><td><code>city</code></td><td>Prakiraan cuaca, gempa terbaru BMKG Indonesia, dan jadwal sholat harian</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/currency</code> &amp; <code>crypto</code></th><td><code>amount, from, to</code> / <code>coin</code></td><td>Konversi kurs mata uang &amp; harga kripto live (IDR &amp; USD)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/lyrics</code> &amp; <code>harilibur</code></th><td><code>q</code> / <code>year</code></td><td>Pencarian lirik lagu &amp; daftar hari libur nasional Indonesia</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/shortlink</code>, <code>bypass</code>, <code>phishing</code></th><td><code>url</code></td><td>Buat shortlink, bypass tautan skip-link, dan analisis risiko phishing URL</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/maker/brat</code></th><td><code>text</code>, <code>theme=white|green|pink|black</code>, <code>format=png|webp|sticker|json</code></td><td>Generator gambar &amp; stiker teks gaya Brat secara self-hosted (PNG/WebP)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/maker/balogo</code>, <code>carbon</code>, <code>iqc</code>, <code>qc</code></th><td><code>left/right</code>, <code>code</code>, <code>text</code>, <code>name</code>, <code>avatar_url</code></td><td>Generator logo gaya Blue Archive, cuplikan kode Carbon, kartu kutipan iQC &amp; quote chat</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/maker/faketweet</code>, <code>fakenotifwa</code>, <code>musiccard</code>, <code>ship</code>, <code>certificate</code>, <code>welcome</code></th><td><code>name</code>, <code>text/message</code>, <code>title</code>, <code>recipient</code>, <code>name1/name2</code></td><td>Render kartu parodi tweet, notifikasi WA, music player, ship meter, sertifikat, dan welcome card</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/maker/smeme</code>, <code>maker/effect</code>, <code>image/filter</code></th><td><code>image</code> / <code>image_url</code> / <code>image_base64</code>, <code>top/bottom</code>, <code>effect</code></td><td>Overlay sticker meme, efek <code>wanted/wasted/triggered</code>, serta filter <code>blur/grayscale/sepia/pixelate/circle/resize/sticker</code></td></tr>
+                        <tr><th><code>GET|POST /v1/tools/removebg</code></th><td><code>image</code> (multipart) / <code>image_url</code> / <code>image_base64</code>, <code>format</code></td><td>Hapus latar belakang foto menjadi PNG transparan atau stiker WebP</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/stalk/{platform}</code></th><td><code>q</code> / <code>username</code> / <code>uid</code> / <code>id</code> + <code>zone</code> / <code>host</code></td><td>Stalking profil &amp; game (<code>github</code>, <code>npm</code>, <code>roblox</code>, <code>genshin</code>, <code>hsr</code>, <code>steam</code>, <code>mlbb</code>, <code>ff</code>, <code>minecraft</code>, <code>instagram</code>, <code>tiktok</code>)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/anime/search</code>, <code>schedule</code>, <code>season</code>, <code>top</code>, <code>manga</code>, <code>waifu</code>, <code>trace</code></th><td><code>q</code>, <code>day</code>, <code>limit</code>, <code>category</code>, <code>image</code></td><td>Cari anime/manga (AniList &amp; MangaDex), jadwal tayang WIB, waifu SFW acak, dan deteksi scene anime (Trace.moe)</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/net/dns</code>, <code>net/ip</code>, <code>net/http</code></th><td><code>domain</code>, <code>type</code>, <code>ip</code>, <code>url</code></td><td>DNS lookup Cloudflare DoH, geolokasi &amp; ASN IP publik, serta inspeksi header &amp; latensi HTTP</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/dev/encode</code>, <code>dev/hash</code>, <code>dev/keygen</code></th><td><code>text</code>, <code>codec</code>, <code>mode</code>, <code>algo</code>, <code>type</code>, <code>length</code></td><td>Utilitas developer lokal: encode/decode Base64/Hex/Binary/Morse/URL/ROT13, hashing MD5/SHA, &amp; keygen aman</td></tr>
+                        <tr><th><code>GET|POST /v1/tools/quran</code>, <code>tts</code>, <code>qr/scan</code></th><td><code>surah</code>, <code>ayat</code>, <code>text</code>, <code>lang</code>, <code>image</code></td><td>Bacaan Al-Quran terjemah Indonesia &amp; audio, Text-to-Speech MP3 gratis multi-bahasa, serta decoder QR Code</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="docs-code-block">
+                    <div class="docs-code-head">
+                      <strong>Contoh Penggunaan Tools API (Bot WhatsApp / Web App)</strong>
+                      <button type="button" class="btn btn-sm" data-copy-target="doc-tools-pre">COPY TOOLS CURL</button>
+                    </div>
+                    <pre id="doc-tools-pre" class="code-output"></pre>
+                  </div>
+                </div>
+              </div>
+
+              <!-- DOCS TAB 5: BILLING, LIMITS & ERRORS -->
+              <div role="tabpanel" aria-labelledby="tab-billing-errors" hidden="until-found">
+                <div class="tabpanel-inner ws-stack">
+                  <div class="docs-info-grid">
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">PAY AS YOU GO (IDR)</span>
+                      <strong>Dompet Bersama + Spend Limit</strong>
+                      <p class="muted small">Isi saldo lewat QRIS di menu Dompet. Setiap API key bisa dibatasi maksimal pengeluarannya (<code>credit_limit_idr</code>) tanpa mengubah saldo utama.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">MODEL :FREE &amp; FAILOVER</span>
+                      <strong>Rp0 &amp; Auto-Failover</strong>
+                      <p class="muted small">Model berakhiran <code>:free</code> tidak memotong saldo. Jika node utama sibuk atau 429/5xx, router otomatis pindah ke jalur cadangan secara mulus.</p>
+                    </div>
+                    <div class="docs-info-box">
+                      <span class="stat-tile-label">PROMPT CACHING</span>
+                      <strong>Tarif Cache Lebih Hemat</strong>
+                      <p class="muted small">Token prompt yang berulang (seperti system prompt coding agent) dibaca lewat cache pada endpoint <code>/v1/messages</code> dan <code>/v1/chat/completions</code>.</p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 class="ws-card-title">Daftar Kode Status HTTP &amp; Penanganan Error</h3>
+                    <div tabindex="0" role="region" aria-label="HTTP status and error codes" class="table-wrapper">
+                      <table class="data-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">HTTP Code</th>
+                            <th scope="col">Kode Error</th>
+                            <th scope="col">Penyebab &amp; Solusi</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr><th><code>400 Bad Request</code></th><td><code>invalid_request_error</code></td><td>Body JSON tidak valid, model kosong, atau parameter wajib tidak lengkap.</td></tr>
+                          <tr><th><code>401 Unauthorized</code></th><td><code>missing_api_key</code> / <code>invalid_api_key</code></td><td>Header <code>Authorization</code> atau <code>x-api-key</code> hilang, salah, atau sudah dihapus.</td></tr>
+                          <tr><th><code>402 Payment Required</code></th><td><code>insufficient_balance</code> / <code>key_credit_limit_exceeded</code></td><td>Saldo dompet habis atau credit limit API key tercapai. Top-up QRIS di Dompet atau pakai model <code>:free</code>.</td></tr>
+                          <tr><th><code>403 Forbidden</code></th><td><code>disabled_api_key</code> / <code>account_disabled</code></td><td>API key dalam status nonaktif (Enable kembali dari menu API Key).</td></tr>
+                          <tr><th><code>404 Not Found</code></th><td><code>model_not_found</code></td><td>ID model tidak tersedia di katalog. Periksa ejaan di menu Model &amp; Harga.</td></tr>
+                          <tr><th><code>429 Too Many Requests</code></th><td><code>rate_limit_exceeded</code></td><td>Melebihi batas RPM API key. Baca header <code>Retry-After</code> lalu terapkan exponential backoff.</td></tr>
+                          <tr><th><code>500 / 502 / 503</code></th><td><code>upstream_error</code></td><td>Gangguan sementara di provider upstream. Request gagal sebelum stream tidak ditagihkan.</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 9: ADMIN PANEL ==================== -->
+    <section id="view-admin" class="view-section" hidden>
+      <div class="ws-container">
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">Panel Admin</h1>
+            <p class="ws-page-sub">Statistik global gateway, manajemen seluruh API key, dan saldo dompet user.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-create-key" disabled>+ CREATE ADMIN KEY</button>
+          </div>
+        </div>
+
+        <div class="ws-stack">
+          <div class="ws-kpi-grid" aria-label="Gateway Admin KPIs">
+            <div class="stat-tile">
+              <span class="stat-tile-label">GLOBAL REQUESTS</span>
+              <strong class="stat-tile-val tabular" id="kpi-global-requests">Admin Only</strong>
+              <span class="stat-tile-cap" id="kpi-global-fallback">Connect Admin Secret</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">TOTAL TOKENS</span>
+              <strong class="stat-tile-val tabular" id="kpi-global-tokens">-</strong>
+              <span class="stat-tile-cap">Prompt + completion</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">UPSTREAM COST</span>
+              <strong class="stat-tile-val tabular" id="kpi-global-upstream">-</strong>
+              <span class="stat-tile-cap">Modal ke gateway</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">BILLED REVENUE</span>
+              <strong class="stat-tile-val tabular" id="kpi-global-billed">-</strong>
+              <span class="stat-tile-cap">Total tagihan IDR</span>
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <article class="ws-section-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Route Telemetry (Admin Only)</h2>
+                  <p class="ws-card-sub">Distribusi request per upstream node</p>
+                </div>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="provider-table-caption" class="table-wrapper compact-table">
+                <table class="data-table">
+                  <caption id="provider-table-caption" class="sr-only">Gateway route breakdown</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Route Node</th>
+                      <th scope="col">Requests</th>
+                      <th scope="col">Tokens</th>
+                      <th scope="col">Upstream</th>
+                      <th scope="col">Billed</th>
+                    </tr>
+                  </thead>
+                  <tbody id="provider-stats-body">
+                    <tr><td colspan="5" class="empty-cell">Connect Admin Secret untuk melihat statistik global.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="ws-section-card">
+              <div class="ws-card-head">
+                <div>
+                  <h2 class="ws-card-title">Top Canonical Models</h2>
+                  <p class="ws-card-sub">Model paling aktif di gateway</p>
+                </div>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="topmodels-table-caption" class="table-wrapper compact-table">
+                <table class="data-table">
+                  <caption id="topmodels-table-caption" class="sr-only">Top canonical models</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Model</th>
+                      <th scope="col">Requests</th>
+                      <th scope="col">Tokens</th>
+                      <th scope="col">Billed</th>
+                    </tr>
+                  </thead>
+                  <tbody id="top-models-body">
+                    <tr><td colspan="4" class="empty-cell">Connect Admin Secret untuk melihat model teratas.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+
+          <article class="ws-section-card">
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Admin API Key Manager</h2>
+                <p class="ws-card-sub" id="admin-keys-hint">Connect Admin Secret untuk mengelola semua keys.</p>
+              </div>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="keys-table-caption" class="table-wrapper">
+              <table class="data-table keys-table">
+                <caption id="keys-table-caption" class="sr-only">API keys list</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Name &amp; ID</th>
+                    <th scope="col">Key Prefix</th>
+                    <th scope="col">Balance (IDR)</th>
+                    <th scope="col">RPM Limit</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-keys-tbody">
+                  <tr><td colspan="6" class="empty-cell">Connect Admin Secret untuk melihat dan mengelola semua API Keys.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="ws-section-card" id="admin-users-card" hidden>
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Registered Website Users</h2>
+                <p class="ws-card-sub" id="admin-users-hint">Kelola saldo wallet IDR dan status akun user.</p>
+              </div>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="users-table-caption" class="table-wrapper">
+              <table class="data-table users-table">
+                <caption id="users-table-caption" class="sr-only">Registered users list</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">User &amp; Email</th>
+                    <th scope="col">Auth / Verified</th>
+                    <th scope="col">Wallet Balance</th>
+                    <th scope="col">Keys / Requests</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody">
+                  <tr><td colspan="6" class="empty-cell">Belum ada user terdaftar.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="ws-section-card" id="admin-topups-card" hidden>
+            <div class="ws-card-head">
+              <div>
+                <h2 class="ws-card-title">Permintaan Top-Up QRIS</h2>
+                <p class="ws-card-sub" id="admin-topups-hint">Review bukti transfer dan ACC / Tolak pembayaran QRIS user.</p>
+              </div>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="admin-topups-caption" class="table-wrapper">
+              <table class="data-table">
+                <caption id="admin-topups-caption" class="sr-only">Admin QRIS top-up requests</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Invoice &amp; User</th>
+                    <th scope="col">Nominal / Total</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Waktu</th>
+                    <th scope="col">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-topups-tbody">
+                  <tr><td colspan="5" class="empty-cell">Belum ada permintaan top-up QRIS.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand-line">
+        <span>&copy; 2026 SHIROKO // AI GATEWAY. BUILT FOR DEVELOPERS.</span>
+      </div>
+      <div class="footer-links-row">
+        <button type="button" class="footer-link-btn" data-jump="models">Models</button>
+        <button type="button" class="footer-link-btn" data-jump="playground">Playground</button>
+        <button type="button" class="footer-link-btn" data-jump="docs">Docs</button>
+        <a href="/openapi.json" target="_blank" rel="noopener" class="footer-link-btn">OpenAPI Spec</a>
+        <span id="footer-sync-info">READY</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL: CONNECT CREDENTIALS (BYOK / ADMIN) -->
+  <dialog id="auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
+    <form method="dialog" id="auth-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="auth-dialog-title">Connect Gateway Credentials</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="auth-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+      <p class="muted small">Disimpan lokal di browser (<code>localStorage</code>) untuk uji cepat di Playground atau akses Admin Console.</p>
+
+      <label class="field">
+        <span class="field-label">API Key (Bearer sk-...)</span>
+        <input type="password" id="input-api-key" autocomplete="off" placeholder="sk-shiroko-...">
+      </label>
+
+      <label class="field">
+        <span class="field-label">Admin Secret (x-admin-secret, opsional)</span>
+        <input type="password" id="input-admin-secret" autocomplete="off" placeholder="adm-...">
+      </label>
+
+      <p id="auth-feedback" class="feedback-msg" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-danger" id="btn-clear-auth">CLEAR</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn" data-close-dialog="auth-dialog">CLOSE</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-auth">VERIFY &amp; SAVE</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: GOOGLE-ONLY ACCOUNT SIGN IN -->
+  <dialog id="account-dialog" closedby="any" aria-labelledby="account-dialog-title">
+    <div class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="account-dialog-title">Sign In to Shiroko AI</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="account-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+
+      <p class="muted small" id="account-dialog-desc">
+        Masuk instan menggunakan akun Google Anda untuk membuat API key pribadi, memantau saldo IDR, dan melihat riwayat pemakaian.
+      </p>
+
+      <a href="/api/auth/google" class="btn btn-primary btn-google-main" id="btn-google-login">
+        <span class="google-icon-badge" aria-hidden="true">
+          <svg class="svg-icon" width="14" height="14"><use href="#ico-google"></use></svg>
+        </span>
+        <span>CONTINUE WITH GOOGLE</span>
+      </a>
+
+      <p id="google-status-note" class="feedback-msg" hidden>
+        Google OAuth belum dikonfigurasi di server (.env). Hubungi admin untuk mengisi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
+      </p>
+
+      <div class="dialog-actions">
+        <div class="spacer"></div>
+        <button type="button" class="btn" data-close-dialog="account-dialog">CLOSE</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL: CREATE ADMIN API KEY -->
+  <dialog id="create-key-dialog" closedby="any" aria-labelledby="create-key-title">
+    <form id="create-key-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="create-key-title">Create New API Key</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="create-key-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Key Name</span>
+        <input type="text" id="create-key-name" required placeholder="Misal: OpenCode Laptop / Client A">
+      </label>
+
+      <div class="form-row-2">
+        <label class="field">
+          <span class="field-label">Initial Balance (IDR)</span>
+          <input type="number" id="create-key-balance" value="50000" min="0" step="1000">
+        </label>
+        <label class="field">
+          <span class="field-label">Rate Limit (RPM)</span>
+          <input type="number" id="create-key-rpm" value="120" min="1" max="2000">
+        </label>
+      </div>
+
+      <label class="checkbox-field">
+        <input type="checkbox" id="create-key-unlimited">
+        <span>Unlimited Balance (Owner / Internal)</span>
+      </label>
+
+      <div id="created-key-result" class="created-key-box" hidden>
+        <span class="field-label">Raw API Key (simpan sekarang, hanya tampil sekali):</span>
+        <code id="created-key-raw"></code>
+        <button type="button" class="btn btn-sm" id="btn-copy-created-key">COPY KEY</button>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close-dialog="create-key-dialog">CLOSE</button>
+        <button type="submit" class="btn btn-primary">CREATE KEY</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: EDIT ADMIN API KEY -->
+  <dialog id="edit-key-dialog" closedby="any" aria-labelledby="edit-key-title">
+    <form id="edit-key-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="edit-key-title">Manage API Key</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="edit-key-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+
+      <input type="hidden" id="edit-key-id">
+      <label class="field">
+        <span class="field-label">Key Name</span>
+        <input type="text" id="edit-key-name" required>
+      </label>
+
+      <div class="form-row-2">
+        <label class="field">
+          <span class="field-label">Add Top-Up Balance (IDR)</span>
+          <input type="number" id="edit-key-add-balance" value="0" step="1000">
+        </label>
+        <label class="field">
+          <span class="field-label">Rate Limit (RPM)</span>
+          <input type="number" id="edit-key-rpm" min="1" max="2000">
+        </label>
+      </div>
+
+      <div class="toggle-row">
+        <label class="checkbox-field">
+          <input type="checkbox" id="edit-key-unlimited">
+          <span>Unlimited</span>
+        </label>
+        <label class="checkbox-field">
+          <input type="checkbox" id="edit-key-active">
+          <span>Active</span>
+        </label>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close-dialog="edit-key-dialog">CLOSE</button>
+        <button type="submit" class="btn btn-primary">SAVE CHANGES</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: CREATE USER API KEY -->
+  <dialog id="create-user-key-dialog" closedby="any" aria-labelledby="create-user-key-title">
+    <form id="create-user-key-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="create-user-key-title">Create My API Key</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="create-user-key-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Key Name</span>
+        <input type="text" id="user-key-name" required maxlength="80" placeholder="Misal: OpenCode / Cursor / Project A">
+      </label>
+
+      <label class="field">
+        <span class="field-label">Optional Spend Limit (IDR, kosongkan = ikuti saldo wallet)</span>
+        <input type="number" id="user-key-limit" min="0" step="1000" placeholder="Contoh: 25000">
+      </label>
+
+      <div id="created-user-key-result" class="created-key-box" hidden>
+        <span class="field-label">Raw API Key (simpan sekarang, hanya tampil sekali):</span>
+        <code id="created-user-key-raw"></code>
+        <div class="form-actions">
+          <button type="button" class="btn btn-sm" id="btn-copy-user-created-key">COPY KEY</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-use-user-created-key">USE IN PLAYGROUND</button>
+        </div>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close-dialog="create-user-key-dialog">CLOSE</button>
+        <button type="submit" class="btn btn-primary">CREATE KEY</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: ADMIN MANAGE USER WALLET -->
+  <dialog id="edit-user-dialog" closedby="any" aria-labelledby="edit-user-title">
+    <form id="edit-user-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="edit-user-title">Manage User Wallet</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="edit-user-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+
+      <input type="hidden" id="edit-user-id">
+      <div class="field">
+        <span class="field-label">User</span>
+        <code id="edit-user-label"></code>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Add Top-Up Wallet Balance (IDR)</span>
+        <input type="number" id="edit-user-add-balance" value="0" step="1000">
+      </label>
+
+      <div class="toggle-row">
+        <label class="checkbox-field">
+          <input type="checkbox" id="edit-user-unlimited">
+          <span>Unlimited</span>
+        </label>
+        <label class="checkbox-field">
+          <input type="checkbox" id="edit-user-active">
+          <span>Active</span>
+        </label>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close-dialog="edit-user-dialog">CLOSE</button>
+        <button type="submit" class="btn btn-primary">SAVE USER</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: ADMIN PROOF IMAGE PREVIEW -->
+  <dialog id="proof-preview-dialog" closedby="any" aria-labelledby="proof-preview-title">
+    <div class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="proof-preview-title">Bukti Transfer QRIS</h2>
+        <button type="button" class="btn btn-ghost" data-close-dialog="proof-preview-dialog" aria-label="Close dialog">
+          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
+        </button>
+      </div>
+      <div class="field">
+        <code id="proof-preview-meta">-</code>
+      </div>
+      <div class="proof-preview-stage">
+        <img id="proof-preview-img" class="proof-preview-img" src="" alt="Bukti transfer QRIS">
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close-dialog="proof-preview-dialog">CLOSE</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  <script src="/app.js?v=13"></script></script>
+</body>
+</html>

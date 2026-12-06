@@ -1,0 +1,36 @@
+{
+  "name": "shiroko-api",
+  "version": "1.0.0",
+  "description": "Standalone OpenAI-compatible AI Gateway backed by UnoRouter (primary) and TokenMurah (fallback)",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js",
+    "verify:live": "node scripts/verify-live.js"
+  },
+  "keywords": [
+    "openai-compatible",
+    "ai-gateway",
+    "unorouter",
+    "tokenmurah"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "cheerio": "^1.2.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsqr": "^1.4.0",
+    "multer": "^1.4.5-lts.2",
+    "nodemailer": "^10.6.3",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
+    "sql.js": "^1.12.0"
+  }
+}

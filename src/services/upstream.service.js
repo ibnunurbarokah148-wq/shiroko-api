@@ -1,0 +1,1634 @@
+const crypto = require('crypto');
+const net = require('net');
+const { getConfig } = require('../config/env');
+const { resolveModel } = require('./model-catalog.service');
+const { calculateRequestCost, roundIdr } = require('./pricing.service');
+const { findImageHubModel, computeImageHubPricing, generateImageHub } = require('./image-hub.service');
+const { deductBalance, logUsage } = require('../db/database');
+const { sendGatewayError, assertModelBalance } = require('../middlewares/auth.middleware');
+
+const KEY_COOLDOWN_MS = 30_000;
+const keyCursors = new Map();
+const keyCooldowns = new Map();
+
+function pickProviderKey(poolName, keys = [], excludedSet = null) {
+    const valid = keys.filter(Boolean).filter(k => !(excludedSet && excludedSet.has(k)));
+    if (!valid.length) return null;
+
+    const now = Date.now();
+    const startIdx = (keyCursors.get(poolName) || 0) % valid.length;
+
+    for (let offset = 0; offset < valid.length; offset++) {
+        const idx = (startIdx + offset) % valid.length;
+        const candidate = valid[idx];
+        const cooldownUntil = keyCooldowns.get(`${poolName}:${candidate}`) || 0;
+        if (cooldownUntil <= now) {
+            keyCursors.set(poolName, (idx + 1) % valid.length);
+            return candidate;
+        }
+    }
+
+    keyCursors.set(poolName, (startIdx + 1) % valid.length);
+    return valid[startIdx];
+}
+
+function markKeyCooldown(poolName, key) {
+    if (!key) return;
+    keyCooldowns.set(`${poolName}:${key}`, Date.now() + KEY_COOLDOWN_MS);
+}
+
+function getKeysForAttempt(attempt, config) {
+    if (attempt.provider === 'unorouter') {
+        return { poolName: 'unorouter', keys: config.unoRouterKeys };
+    }
+    const tier = String(attempt.keyTier || '').toLowerCase();
+    if (tier === 'cheap' && config.tokenMurahCheapKeys.length) {
+        return { poolName: 'tokenmurah-cheap', keys: config.tokenMurahCheapKeys };
+    }
+    const combined = config.tokenMurahRegularKeys.length
+        ? config.tokenMurahRegularKeys
+        : config.tokenMurahCheapKeys;
+    return { poolName: 'tokenmurah-regular', keys: combined };
+}
+
+function normalizeRouteAlias(raw) {
+    const val = String(raw || '').trim().toLowerCase();
+    if (val === 'primary' || val === 'unorouter') return 'unorouter';
+    if (val === 'failover' || val === 'secondary' || val === 'tokenmurah') return 'tokenmurah';
+    return '';
+}
+
+function buildProviderAttemptOrder(resolvedModel, preferredProvider = null, config = getConfig(), providerPrefs = null) {
+    const defaultOrder = ['unorouter', 'tokenmurah'];
+    let order = [...defaultOrder];
+
+    const prefOrder = Array.isArray(providerPrefs?.order)
+        ? providerPrefs.order.map(normalizeRouteAlias).filter(p => defaultOrder.includes(p))
+        : [];
+
+    if (prefOrder.length) {
+        const remaining = providerPrefs?.allow_fallbacks === false
+            ? []
+            : defaultOrder.filter(p => !prefOrder.includes(p));
+        order = [...new Set([...prefOrder, ...remaining])];
+    }
+
+    const pref = normalizeRouteAlias(preferredProvider);
+    if (pref === 'tokenmurah') {
+        order = ['tokenmurah', ...order.filter(p => p !== 'tokenmurah')];
+    } else if (pref === 'unorouter') {
+        order = ['unorouter', ...order.filter(p => p !== 'unorouter')];
+    }
+
+    if (Array.isArray(providerPrefs?.ignore) && providerPrefs.ignore.length) {
+        const ignored = new Set(providerPrefs.ignore.map(normalizeRouteAlias).filter(Boolean));
+        order = order.filter(p => !ignored.has(p));
+    }
+
+    if (providerPrefs?.allow_fallbacks === false && order.length > 1 && (pref || prefOrder.length)) {
+        order = [order[0]];
+    }
+
+    const attempts = [];
+    for (const provider of order) {
+        if (provider === 'unorouter') {
+            if (!config.unoRouterKeys.length) continue;
+            const info = resolvedModel?.providers?.unorouter;
+            if (!info?.id) continue;
+            attempts.push({
+                provider: 'unorouter',
+                upstreamModelId: info.id,
+                baseUrl: config.unoRouterBaseUrl,
+                origin: config.unoRouterOrigin,
+                keyTier: null
+            });
+        } else if (provider === 'tokenmurah') {
+            const hasTmKeys = config.tokenMurahRegularKeys.length || config.tokenMurahCheapKeys.length;
+            if (!hasTmKeys) continue;
+            const info = resolvedModel?.providers?.tokenmurah;
+            if (!info?.id) continue;
+            attempts.push({
+                provider: 'tokenmurah',
+                upstreamModelId: info.id,
+                baseUrl: config.tokenMurahBaseUrl,
+                origin: config.tokenMurahOrigin,
+                keyTier: info.keyTier || 'performance'
+            });
+        }
+    }
+
+    return attempts;
+}
+
+function shouldFallback(status, bodyText = '') {
+    if (!status) return true;
+    if ([401, 402, 403, 404, 408, 429, 500, 502, 503, 504].includes(status)) {
+        return true;
+    }
+    if (status === 400) {
+        return /model.*not found|no available channel|not supported|unsupported model|quota|insufficient/i.test(String(bodyText || ''));
+    }
+    return false;
+}
+
+function normalizeUsage(rawUsage, fallbackPromptChars = 0, fallbackCompletionChars = 0) {
+    if (!rawUsage && (fallbackPromptChars > 0 || fallbackCompletionChars > 0)) {
+        const prompt = Math.ceil(fallbackPromptChars / 4);
+        const completion = Math.ceil(fallbackCompletionChars / 4);
+        return {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            cached_tokens: 0,
+            cache_write_tokens: 0,
+            total_tokens: prompt + completion
+        };
+    }
+    if (!rawUsage) {
+        return { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, total_tokens: 0 };
+    }
+    const cached = Number(
+        rawUsage.prompt_tokens_details?.cached_tokens ??
+        rawUsage.input_tokens_details?.cached_tokens ??
+        rawUsage.cache_read_input_tokens ??
+        0
+    );
+    const cacheWrite = Number(rawUsage.cache_creation_input_tokens ?? 0);
+    // In Anthropic usage, input_tokens excludes cache_read and cache_creation; normalize prompt_tokens to include them.
+    const prompt = rawUsage.prompt_tokens !== undefined
+        ? Number(rawUsage.prompt_tokens || 0)
+        : Number(rawUsage.input_tokens || 0) + cached + cacheWrite;
+    const completion = Number(rawUsage.completion_tokens ?? rawUsage.output_tokens ?? 0);
+    const total = Number(rawUsage.total_tokens ?? (prompt + completion));
+    return {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        cached_tokens: cached,
+        cache_write_tokens: cacheWrite,
+        total_tokens: total
+    };
+}
+
+function estimatePromptChars(payload = {}) {
+    try {
+        if (Array.isArray(payload.messages)) return JSON.stringify(payload.messages).length;
+        if (payload.prompt) return typeof payload.prompt === 'string' ? payload.prompt.length : JSON.stringify(payload.prompt).length;
+        if (payload.input) return typeof payload.input === 'string' ? payload.input.length : JSON.stringify(payload.input).length;
+    } catch {}
+    return 0;
+}
+
+function getRequestId(req) {
+    if (req?.requestId) return req.requestId;
+    return `gen_${crypto.randomBytes(12).toString('hex')}`;
+}
+
+function recordBillingAndLog({
+    requestId,
+    apiKeyRecord,
+    endpoint,
+    requestedModel,
+    resolvedModel,
+    attempt,
+    fallbackUsed,
+    stream,
+    usage,
+    count = 1,
+    overrideCost = null,
+    statusCode,
+    latencyMs,
+    errorMessage
+}) {
+    const config = getConfig();
+    const { upstreamCostIdr, billedCostIdr } = statusCode >= 200 && statusCode < 400
+        ? (overrideCost
+            ? {
+                upstreamCostIdr: Number(overrideCost.upstreamCostIdr || 0),
+                billedCostIdr: Number(overrideCost.billedCostIdr || 0)
+            }
+            : calculateRequestCost({
+                modelEntry: resolvedModel,
+                providerUsed: attempt?.provider,
+                usage,
+                count,
+                config
+            }))
+        : { upstreamCostIdr: 0, billedCostIdr: 0 };
+
+    if (apiKeyRecord?.id && billedCostIdr > 0) {
+        deductBalance(apiKeyRecord.id, billedCostIdr);
+    }
+
+    logUsage({
+        requestId: requestId || null,
+        keyId: apiKeyRecord?.id || null,
+        userId: apiKeyRecord?.user_id || null,
+        endpoint,
+        requestedModel,
+        canonicalModel: resolvedModel?.id || requestedModel,
+        provider: attempt?.provider || null,
+        upstreamModel: attempt?.upstreamModelId || null,
+        fallbackUsed,
+        stream,
+        promptTokens: usage.prompt_tokens,
+        completionTokens: usage.completion_tokens,
+        cachedTokens: usage.cached_tokens,
+        cacheWriteTokens: usage.cache_write_tokens || 0,
+        totalTokens: usage.total_tokens,
+        upstreamCostIdr,
+        billedCostIdr,
+        statusCode,
+        latencyMs,
+        errorMessage
+    });
+
+    return { upstreamCostIdr, billedCostIdr };
+}
+
+function sanitizeErrorMessage(msg) {
+    return String(msg || 'Upstream request failed')
+        .replace(/https?:\/\/(?:api\.)?(?:unorouter\.com|tokenmurah\.net)[^\s]*/gi, '[upstream]')
+        .replace(/\b(?:unorouter|tokenmurah)\b/gi, 'upstream provider')
+        .slice(0, 400);
+}
+
+function parseErrorPayload(bodyText, fallbackMsg) {
+    try {
+        const parsed = JSON.parse(bodyText);
+        if (parsed?.error?.message) return sanitizeErrorMessage(parsed.error.message);
+        if (parsed?.message) return sanitizeErrorMessage(parsed.message);
+    } catch {}
+    return sanitizeErrorMessage(fallbackMsg || bodyText?.slice(0, 300) || 'Upstream request failed');
+}
+
+function mapStatusToErrorType(status) {
+    if (status === 400) return 'invalid_request_error';
+    if (status === 401) return 'authentication_error';
+    if (status === 402) return 'insufficient_quota';
+    if (status === 403) return 'permission_error';
+    if (status === 404) return 'not_found_error';
+    if (status === 429) return 'rate_limit_error';
+    return 'upstream_error';
+}
+
+function setGatewayHeaders(res, attempt, fallbackUsed, costIdr = null, requestId = null, canonicalModel = null) {
+    res.setHeader('x-shiroko-route', fallbackUsed ? 'failover' : 'primary');
+    const modelLabel = canonicalModel || attempt?.resolvedModel?.id || attempt?.requestedModel || '';
+    if (modelLabel) res.setHeader('x-shiroko-model', modelLabel);
+    res.setHeader('x-shiroko-fallback-used', fallbackUsed ? 'true' : 'false');
+    if (requestId) res.setHeader('x-shiroko-generation-id', requestId);
+    if (costIdr !== null && costIdr !== undefined) {
+        res.setHeader('x-shiroko-cost-idr', String(costIdr));
+    }
+}
+
+async function fetchWithTimeout(url, options, timeoutMs, externalAbortController = null) {
+    const controller = externalAbortController || new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('Upstream request timeout')), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function stripGatewayFields(body = {}) {
+    const copy = { ...body };
+    delete copy.provider;
+    delete copy.models;
+    delete copy.route;
+    delete copy.transforms;
+    return copy;
+}
+
+function buildModelAttemptQueue(req, defaultModel = null) {
+    const primaryModel = String(req.body?.model || defaultModel || '').trim();
+    const extraModels = Array.isArray(req.body?.models)
+        ? req.body.models.map(m => String(m || '').trim()).filter(Boolean)
+        : [];
+    const modelNames = [...new Set([primaryModel, ...extraModels].filter(Boolean))];
+    return modelNames;
+}
+
+function buildCombinedAttempts(modelNames, req, config) {
+    const preferredProvider = req.headers['x-shiroko-route'] || req.headers['x-shiroko-provider'];
+    const normalizedPref = normalizeRouteAlias(preferredProvider);
+    const strictHeader = String(req.headers['x-shiroko-strict'] || '').toLowerCase() === 'true';
+    const providerPrefs = req.body?.provider && typeof req.body.provider === 'object' ? { ...req.body.provider } : {};
+    if (strictHeader && normalizedPref) {
+        providerPrefs.allow_fallbacks = false;
+    }
+
+    const combined = [];
+    for (const modelName of modelNames) {
+        const resolvedModel = resolveModel(modelName);
+        let attempts = buildProviderAttemptOrder(resolvedModel, preferredProvider, config, providerPrefs);
+        if (strictHeader && normalizedPref) {
+            attempts = attempts.filter(a => a.provider === normalizedPref);
+        }
+        for (const a of attempts) {
+            combined.push({ ...a, requestedModel: modelName, resolvedModel });
+        }
+    }
+    return combined;
+}
+
+/**
+ * Shared proxy handler for JSON and SSE streaming endpoints.
+ */
+async function proxyOpenAIEndpoint({
+    req,
+    res,
+    endpoint,
+    upstreamPathBuilder,
+    extraHeadersBuilder = null,
+    isStream = false,
+    injectStreamUsage = false,
+    validatePayload = null
+}) {
+    const startTime = Date.now();
+    const config = getConfig();
+    const requestId = getRequestId(req);
+
+    if (validatePayload) {
+        const validationErr = validatePayload(req.body || {});
+        if (validationErr) {
+            return sendGatewayError(req, res, 400, {
+                message: validationErr,
+                type: 'invalid_request_error',
+                code: 'invalid_payload'
+            });
+        }
+    }
+
+    const modelNames = buildModelAttemptQueue(req);
+    if (!modelNames.length) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required field: model',
+            type: 'invalid_request_error',
+            code: 'missing_model'
+        });
+    }
+
+    const primaryResolved = resolveModel(modelNames[0]);
+    if (!assertModelBalance(req, res, primaryResolved)) {
+        return;
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config);
+    if (!attempts.length) {
+        return sendGatewayError(req, res, 503, {
+            message: `No upstream provider configured or mapped for model "${modelNames[0]}".`,
+            type: 'service_unavailable',
+            code: 'provider_unavailable'
+        });
+    }
+
+    let lastStatus = 502;
+    let lastErrorMessage = 'All upstream providers failed.';
+    let lastAttempt = attempts[0];
+    const promptChars = estimatePromptChars(req.body);
+    const basePayload = stripGatewayFields(req.body);
+    if (injectStreamUsage && isStream && basePayload.stream_options?.include_usage !== false) {
+        basePayload.stream_options = { ...(basePayload.stream_options || {}), include_usage: true };
+    }
+
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        lastAttempt = attempt;
+        const resolvedModel = attempt.resolvedModel;
+
+        if (req.apiKeyRecord && !req.apiKeyRecord.unlimited && req.apiKeyRecord.balance_idr <= 0 && !resolvedModel?.pricing?.isFree) {
+            continue;
+        }
+
+        const fallbackUsed = i > 0;
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        if (!keys.length) continue;
+
+        const triedKeys = new Set();
+        const maxKeyTries = keys.length;
+
+        for (let kTry = 0; kTry < maxKeyTries; kTry++) {
+            const apiKey = pickProviderKey(poolName, keys, triedKeys);
+            if (!apiKey) break;
+            triedKeys.add(apiKey);
+
+            const payload = { ...basePayload, model: attempt.upstreamModelId };
+            const url = upstreamPathBuilder(attempt);
+            const headers = {
+                'Content-Type': 'application/json',
+                ...(extraHeadersBuilder ? extraHeadersBuilder(attempt, apiKey, req) : { Authorization: `Bearer ${apiKey}` })
+            };
+
+            const ac = new AbortController();
+            const onClientClose = () => {
+                if (!res.writableEnded) ac.abort(new Error('Client disconnected'));
+            };
+            if (isStream) {
+                res.on('close', onClientClose);
+            }
+
+            try {
+                const upstreamRes = await fetchWithTimeout(
+                    url,
+                    { method: 'POST', headers, body: JSON.stringify(payload) },
+                    config.upstreamTimeoutMs,
+                    ac
+                );
+
+                const contentType = String(upstreamRes.headers.get('content-type') || '').toLowerCase();
+
+                if (!upstreamRes.ok || (isStream && contentType.includes('application/json') && !contentType.includes('text/event-stream'))) {
+                    const errText = await upstreamRes.text().catch(() => '');
+                    const status = upstreamRes.ok ? 502 : upstreamRes.status;
+                    if ([401, 429].includes(status)) {
+                        markKeyCooldown(poolName, apiKey);
+                    }
+                    lastStatus = status;
+                    lastErrorMessage = parseErrorPayload(errText, `Upstream HTTP ${status}`);
+                    if (isStream) res.off('close', onClientClose);
+
+                    // Retry another key in the same provider pool on 401/429
+                    if ([401, 429].includes(status) && kTry < maxKeyTries - 1) {
+                        continue;
+                    }
+
+                    // Fallback to next provider/model attempt
+                    if (i < attempts.length - 1 && shouldFallback(status, errText)) {
+                        break;
+                    }
+
+                    recordBillingAndLog({
+                        requestId,
+                        apiKeyRecord: req.apiKeyRecord,
+                        endpoint,
+                        requestedModel: attempt.requestedModel,
+                        resolvedModel,
+                        attempt,
+                        fallbackUsed,
+                        stream: isStream,
+                        usage: normalizeUsage(null),
+                        statusCode: status,
+                        latencyMs: Date.now() - startTime,
+                        errorMessage: lastErrorMessage
+                    });
+
+                    setGatewayHeaders(res, attempt, fallbackUsed, null, requestId);
+                    return sendGatewayError(req, res, status, {
+                        message: lastErrorMessage,
+                        type: mapStatusToErrorType(status),
+                        code: `upstream_${status}`
+                    });
+                }
+
+                if (isStream) {
+                    res.status(200);
+                    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-cache, no-transform');
+                    res.setHeader('Connection', 'keep-alive');
+                    res.setHeader('X-Accel-Buffering', 'no');
+                    setGatewayHeaders(res, attempt, fallbackUsed, null, requestId);
+                    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+                    const decoder = new TextDecoder();
+                    let lineBuf = '';
+                    let capturedUsage = null;
+                    let anthropicUsage = null;
+                    let completionChars = 0;
+
+                    const reader = upstreamRes.body.getReader();
+                    try {
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            res.write(value);
+
+                            lineBuf += decoder.decode(value, { stream: true });
+                            const lines = lineBuf.split('\n');
+                            lineBuf = lines.pop() || '';
+                            for (const rawLine of lines) {
+                                const line = rawLine.trim();
+                                if (!line.startsWith('data:')) continue;
+                                const dataStr = line.slice(5).trim();
+                                if (!dataStr || dataStr === '[DONE]') continue;
+                                try {
+                                    const evt = JSON.parse(dataStr);
+                                    if (evt.usage && evt.type !== 'message_delta') {
+                                        capturedUsage = evt.usage;
+                                    }
+                                    if (evt.response?.usage) {
+                                        capturedUsage = evt.response.usage;
+                                    }
+                                    if (evt.type === 'message_start' && evt.message?.usage) {
+                                        anthropicUsage = {
+                                            ...(anthropicUsage || {}),
+                                            input_tokens: Number(evt.message.usage.input_tokens || 0),
+                                            cache_read_input_tokens: Number(evt.message.usage.cache_read_input_tokens || 0),
+                                            cache_creation_input_tokens: Number(evt.message.usage.cache_creation_input_tokens || 0),
+                                            output_tokens: Number(evt.message.usage.output_tokens || 0)
+                                        };
+                                    }
+                                    if (evt.type === 'message_delta' && evt.usage) {
+                                        anthropicUsage = {
+                                            ...(anthropicUsage || { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }),
+                                            ...(evt.usage.input_tokens !== undefined ? { input_tokens: Number(evt.usage.input_tokens) } : {}),
+                                            output_tokens: Number(evt.usage.output_tokens || 0)
+                                        };
+                                    }
+                                    const delta = evt.choices?.[0]?.delta;
+                                    if (delta?.content) completionChars += String(delta.content).length;
+                                    if (delta?.reasoning_content) completionChars += String(delta.reasoning_content).length;
+                                    if (Array.isArray(delta?.tool_calls)) completionChars += JSON.stringify(delta.tool_calls).length;
+                                    if (evt.delta) completionChars += typeof evt.delta === 'string' ? evt.delta.length : JSON.stringify(evt.delta).length;
+                                } catch {}
+                            }
+                        }
+                    } finally {
+                        res.off('close', onClientClose);
+                        if (!res.writableEnded) res.end();
+                    }
+
+                    const finalRawUsage = anthropicUsage || capturedUsage;
+                    const usage = normalizeUsage(finalRawUsage, promptChars, completionChars);
+                    recordBillingAndLog({
+                        requestId,
+                        apiKeyRecord: req.apiKeyRecord,
+                        endpoint,
+                        requestedModel: attempt.requestedModel,
+                        resolvedModel,
+                        attempt,
+                        fallbackUsed,
+                        stream: true,
+                        usage,
+                        statusCode: 200,
+                        latencyMs: Date.now() - startTime
+                    });
+                    return;
+                }
+
+                // Non-streaming JSON response
+                const rawText = await upstreamRes.text();
+                let parsed;
+                try {
+                    parsed = JSON.parse(rawText);
+                } catch {
+                    lastStatus = 502;
+                    lastErrorMessage = 'Invalid JSON returned by upstream provider';
+                    if (i < attempts.length - 1) break;
+                    return sendGatewayError(req, res, 502, {
+                        message: lastErrorMessage,
+                        type: 'upstream_error',
+                        code: 'invalid_json'
+                    });
+                }
+
+                // Some gateways return 200 with embedded { error: ... }
+                if (parsed?.error && !parsed?.choices && !parsed?.data && !parsed?.output && !parsed?.content) {
+                    const msg = sanitizeErrorMessage(parsed.error?.message || JSON.stringify(parsed.error));
+                    lastStatus = 502;
+                    lastErrorMessage = msg;
+                    if (i < attempts.length - 1 && shouldFallback(502, msg)) {
+                        break;
+                    }
+                    recordBillingAndLog({
+                        requestId,
+                        apiKeyRecord: req.apiKeyRecord,
+                        endpoint,
+                        requestedModel: attempt.requestedModel,
+                        resolvedModel,
+                        attempt,
+                        fallbackUsed,
+                        stream: false,
+                        usage: normalizeUsage(null),
+                        statusCode: 502,
+                        latencyMs: Date.now() - startTime,
+                        errorMessage: msg
+                    });
+                    setGatewayHeaders(res, attempt, fallbackUsed, null, requestId);
+                    return sendGatewayError(req, res, 502, {
+                        message: msg,
+                        type: 'upstream_error',
+                        code: 'upstream_502'
+                    });
+                }
+
+                const rawUsage = parsed?.usage || parsed?.response?.usage || null;
+                const completionChars = parsed?.choices?.[0]?.message?.content
+                    ? String(parsed.choices[0].message.content).length
+                    : 0;
+                const usage = normalizeUsage(rawUsage, promptChars, completionChars);
+
+                const { billedCostIdr } = recordBillingAndLog({
+                    requestId,
+                    apiKeyRecord: req.apiKeyRecord,
+                    endpoint,
+                    requestedModel: attempt.requestedModel,
+                    resolvedModel,
+                    attempt,
+                    fallbackUsed,
+                    stream: false,
+                    usage,
+                    statusCode: 200,
+                    latencyMs: Date.now() - startTime
+                });
+
+                setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+                return res.status(200).json(parsed);
+            } catch (err) {
+                if (isStream) res.off('close', onClientClose);
+                lastStatus = 504;
+                lastErrorMessage = sanitizeErrorMessage(err.message || 'Network/timeout error calling upstream provider');
+                if (ac.signal.aborted && res.writableEnded) {
+                    return;
+                }
+                if (i < attempts.length - 1) {
+                    break;
+                }
+            }
+        }
+    }
+
+    recordBillingAndLog({
+        requestId,
+        apiKeyRecord: req.apiKeyRecord,
+        endpoint,
+        requestedModel: lastAttempt.requestedModel || modelNames[0],
+        resolvedModel: lastAttempt.resolvedModel || primaryResolved,
+        attempt: lastAttempt,
+        fallbackUsed: attempts.length > 1,
+        stream: isStream,
+        usage: normalizeUsage(null),
+        statusCode: lastStatus,
+        latencyMs: Date.now() - startTime,
+        errorMessage: lastErrorMessage
+    });
+
+    return sendGatewayError(req, res, lastStatus, {
+        message: lastErrorMessage,
+        type: mapStatusToErrorType(lastStatus),
+        code: `upstream_${lastStatus}`
+    });
+}
+
+async function proxyChatCompletions(req, res) {
+    return proxyOpenAIEndpoint({
+        req,
+        res,
+        endpoint: '/v1/chat/completions',
+        upstreamPathBuilder: attempt => `${attempt.baseUrl}/chat/completions`,
+        isStream: Boolean(req.body?.stream),
+        injectStreamUsage: true,
+        validatePayload: body => {
+            if (!Array.isArray(body.messages) || !body.messages.length) {
+                return 'Missing or invalid required field: messages (must be a non-empty array).';
+            }
+            return null;
+        }
+    });
+}
+
+async function proxyCompletions(req, res) {
+    return proxyOpenAIEndpoint({
+        req,
+        res,
+        endpoint: '/v1/completions',
+        upstreamPathBuilder: attempt => `${attempt.baseUrl}/completions`,
+        isStream: Boolean(req.body?.stream),
+        injectStreamUsage: true,
+        validatePayload: body => {
+            if (!body.prompt) {
+                return 'Missing required field: prompt';
+            }
+            return null;
+        }
+    });
+}
+
+async function proxyResponses(req, res) {
+    return proxyOpenAIEndpoint({
+        req,
+        res,
+        endpoint: '/v1/responses',
+        upstreamPathBuilder: attempt => `${attempt.baseUrl}/responses`,
+        isStream: Boolean(req.body?.stream),
+        validatePayload: body => {
+            if (body.input === undefined || body.input === null || body.input === '') {
+                return 'Missing required field: input';
+            }
+            return null;
+        }
+    });
+}
+
+async function proxyAnthropicMessages(req, res) {
+    return proxyOpenAIEndpoint({
+        req,
+        res,
+        endpoint: '/v1/messages',
+        upstreamPathBuilder: attempt => `${attempt.origin}/v1/messages`,
+        extraHeadersBuilder: (_attempt, apiKey, r) => ({
+            'x-api-key': apiKey,
+            Authorization: `Bearer ${apiKey}`,
+            'anthropic-version': r.headers['anthropic-version'] || '2023-06-01',
+            ...(r.headers['anthropic-beta'] ? { 'anthropic-beta': r.headers['anthropic-beta'] } : {})
+        }),
+        isStream: Boolean(req.body?.stream),
+        validatePayload: body => {
+            if (!Array.isArray(body.messages) || !body.messages.length) {
+                return 'Missing or invalid required field: messages (must be a non-empty array).';
+            }
+            return null;
+        }
+    });
+}
+
+async function proxyAnthropicCountTokens(req, res) {
+    const config = getConfig();
+    const requestedModel = String(req.body?.model || '').trim();
+    if (!requestedModel) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required field: model',
+            type: 'invalid_request_error',
+            code: 'missing_model'
+        });
+    }
+
+    const resolvedModel = resolveModel(requestedModel);
+    const attempts = buildProviderAttemptOrder(resolvedModel, req.headers['x-shiroko-route'] || req.headers['x-shiroko-provider'], config);
+
+    for (const attempt of attempts) {
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        const apiKey = pickProviderKey(poolName, keys);
+        if (!apiKey) continue;
+        try {
+            const upstreamRes = await fetchWithTimeout(
+                `${attempt.origin}/v1/messages/count_tokens`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-api-key': apiKey,
+                        Authorization: `Bearer ${apiKey}`,
+                        'anthropic-version': req.headers['anthropic-version'] || '2023-06-01'
+                    },
+                    body: JSON.stringify({ ...stripGatewayFields(req.body), model: attempt.upstreamModelId })
+                },
+                Math.min(config.upstreamTimeoutMs, 30_000)
+            );
+            if (upstreamRes.ok) {
+                const json = await upstreamRes.json();
+                return res.status(200).json(json);
+            }
+        } catch {}
+    }
+
+    const est = Math.max(1, Math.ceil((estimatePromptChars(req.body) + JSON.stringify(req.body?.system || '').length) / 4));
+    return res.status(200).json({ input_tokens: est });
+}
+
+async function proxyEmbeddings(req, res) {
+    return proxyOpenAIEndpoint({
+        req,
+        res,
+        endpoint: '/v1/embeddings',
+        upstreamPathBuilder: attempt => `${attempt.baseUrl}/embeddings`,
+        isStream: false,
+        validatePayload: body => {
+            if (body.input === undefined || body.input === null || body.input === '') {
+                return 'Missing required field: input';
+            }
+            return null;
+        }
+    });
+}
+
+function isPrivateIp(ip) {
+    if (!ip) return true;
+    if (net.isIPv4(ip)) {
+        const [a, b] = ip.split('.').map(Number);
+        if (a === 10 || a === 127 || a === 0) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        return false;
+    }
+    if (net.isIPv6(ip)) {
+        const low = ip.toLowerCase();
+        if (low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe80')) {
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+function isSafeExternalUrl(urlStr, config = getConfig()) {
+    try {
+        const parsed = new URL(urlStr);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (config.allowPrivateImageFetch) return true;
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+        if (isPrivateIp(host.replace(/^\[|\]$/g, ''))) return false;
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function resolveSingleImageEntry(rawUrl, revisedPrompt, timeoutMs, config) {
+    if (typeof rawUrl !== 'string') return null;
+    if (rawUrl.startsWith('data:image/')) {
+        const m = rawUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (m) return { b64_json: m[2], ...(revisedPrompt ? { revised_prompt: revisedPrompt } : {}) };
+    }
+    if (/^https?:\/\//i.test(rawUrl)) {
+        if (!isSafeExternalUrl(rawUrl, config)) {
+            throw new Error('Blocked unsafe external image URL.');
+        }
+        const imgRes = await fetchWithTimeout(rawUrl, {}, timeoutMs);
+        if (!imgRes.ok) throw new Error(`Failed to fetch image URL: HTTP ${imgRes.status}`);
+        const buf = Buffer.from(await imgRes.arrayBuffer());
+        return { b64_json: buf.toString('base64'), url: rawUrl, ...(revisedPrompt ? { revised_prompt: revisedPrompt } : {}) };
+    }
+    return null;
+}
+
+async function extractImagesFromPayload(data, timeoutMs = 30000, maxCount = 10, config = getConfig()) {
+    const out = [];
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.images) ? data.images : [];
+
+    for (const item of list.slice(0, maxCount)) {
+        if (item?.b64_json) {
+            out.push({
+                b64_json: item.b64_json,
+                ...(item.revised_prompt ? { revised_prompt: item.revised_prompt } : {})
+            });
+            continue;
+        }
+        const u = item?.url || (typeof item === 'string' ? item : null);
+        if (u) {
+            const resolved = await resolveSingleImageEntry(u, item?.revised_prompt, timeoutMs, config);
+            if (resolved) out.push(resolved);
+        }
+    }
+
+    if (out.length) return out;
+
+    const directUrl = data?.url || data?.image_url || data?.image;
+    if (typeof directUrl === 'string') {
+        const resolved = await resolveSingleImageEntry(directUrl, undefined, timeoutMs, config);
+        if (resolved) return [resolved];
+    }
+
+    const msg = data?.choices?.[0]?.message;
+    if (msg) {
+        if (Array.isArray(msg.images)) {
+            for (const imgObj of msg.images.slice(0, maxCount)) {
+                const u = imgObj?.image_url?.url || imgObj?.url;
+                if (u) {
+                    const resolved = await resolveSingleImageEntry(u, undefined, timeoutMs, config);
+                    if (resolved) out.push(resolved);
+                }
+            }
+            if (out.length) return out;
+        }
+        const contentStr = typeof msg.content === 'string'
+            ? msg.content
+            : Array.isArray(msg.content)
+                ? msg.content.map(c => c?.image_url?.url || c?.text || '').join('\n')
+                : '';
+
+        const b64Match = contentStr.match(/data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/);
+        if (b64Match) {
+            return [{ b64_json: b64Match[2] }];
+        }
+
+        const mdUrl =
+            contentStr.match(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i) ||
+            contentStr.match(/(https?:\/\/[^\s)]+\.(?:png|jpe?g|webp)(?:\?[^\s)]*)?)/i);
+        if (mdUrl?.[1]) {
+            const resolved = await resolveSingleImageEntry(mdUrl[1], undefined, timeoutMs, config);
+            if (resolved) return [resolved];
+        }
+    }
+
+    throw new Error('Upstream response did not contain a valid image.');
+}
+
+async function extractImageFromPayload(data, timeoutMs = 30000) {
+    const items = await extractImagesFromPayload(data, timeoutMs, 1);
+    return items[0];
+}
+
+async function generateImageAttempt(attempt, apiKey, body, timeoutMs, config = getConfig()) {
+    const modelId = attempt.upstreamModelId;
+    const isMultimodal = /(gpt-4o-image|gemini-.*image|gemini-nano-banana)/i.test(modelId);
+    const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+    const n = Math.min(10, Math.max(1, Number(body.n || 1)));
+
+    if (!isMultimodal || attempt.provider === 'tokenmurah') {
+        const genPayload = {
+            model: modelId,
+            prompt: body.prompt,
+            n,
+            size: body.size || '1024x1024'
+        };
+        if (body.quality) genPayload.quality = body.quality;
+        if (body.style) genPayload.style = body.style;
+        if (body.response_format) genPayload.response_format = body.response_format;
+
+        const res = await fetchWithTimeout(
+            `${attempt.baseUrl}/images/generations`,
+            { method: 'POST', headers, body: JSON.stringify(genPayload) },
+            timeoutMs
+        );
+
+        if (res.ok) {
+            const data = await res.json();
+            return await extractImagesFromPayload(data, timeoutMs, n, config);
+        }
+
+        const errText = await res.text().catch(() => '');
+        if (![400, 404, 405, 502].includes(res.status)) {
+            const err = new Error(parseErrorPayload(errText, `HTTP ${res.status}`));
+            err.status = res.status;
+            err.rawText = errText;
+            throw err;
+        }
+    }
+
+    const chatRes = await fetchWithTimeout(
+        `${attempt.baseUrl}/chat/completions`,
+        {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                model: modelId,
+                messages: [{ role: 'user', content: `Generate an image: ${body.prompt}` }]
+            })
+        },
+        timeoutMs
+    );
+
+    if (!chatRes.ok) {
+        const errText = await chatRes.text().catch(() => '');
+        const err = new Error(parseErrorPayload(errText, `HTTP ${chatRes.status}`));
+        err.status = chatRes.status;
+        err.rawText = errText;
+        throw err;
+    }
+
+    const chatData = await chatRes.json();
+    return await extractImagesFromPayload(chatData, timeoutMs, n, config);
+}
+
+async function editImageAttempt(attempt, apiKey, { fileBuffer, fileMime, fileName, body }, timeoutMs, config = getConfig()) {
+    const modelId = attempt.upstreamModelId;
+    const form = new FormData();
+    form.append('model', modelId);
+    form.append('prompt', body.prompt || '');
+    if (body.size) form.append('size', body.size);
+    const n = Math.min(10, Math.max(1, Number(body.n || 1)));
+    if (body.n) form.append('n', String(n));
+    form.append('image', new Blob([fileBuffer], { type: fileMime || 'image/png' }), fileName || 'image.png');
+
+    const res = await fetchWithTimeout(
+        `${attempt.baseUrl}/images/edits`,
+        {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}` },
+            body: form
+        },
+        timeoutMs
+    );
+
+    if (res.ok) {
+        const data = await res.json();
+        return await extractImagesFromPayload(data, timeoutMs, n, config);
+    }
+
+    const errText = await res.text().catch(() => '');
+    if (![400, 404, 405, 502].includes(res.status)) {
+        const err = new Error(parseErrorPayload(errText, `HTTP ${res.status}`));
+        err.status = res.status;
+        err.rawText = errText;
+        throw err;
+    }
+
+    const dataUri = `data:${fileMime || 'image/png'};base64,${fileBuffer.toString('base64')}`;
+    const chatRes = await fetchWithTimeout(
+        `${attempt.baseUrl}/chat/completions`,
+        {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model: modelId,
+                messages: [{
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: body.prompt || 'Edit this image.' },
+                        { type: 'image_url', image_url: { url: dataUri } }
+                    ]
+                }]
+            })
+        },
+        timeoutMs
+    );
+
+    if (!chatRes.ok) {
+        const chatErrText = await chatRes.text().catch(() => '');
+        const err = new Error(parseErrorPayload(chatErrText, `HTTP ${chatRes.status}`));
+        err.status = chatRes.status;
+        err.rawText = chatErrText;
+        throw err;
+    }
+
+    const chatData = await chatRes.json();
+    return await extractImagesFromPayload(chatData, timeoutMs, n, config);
+}
+
+async function proxyImagesGenerations(req, res) {
+    const startTime = Date.now();
+    const config = getConfig();
+    const requestId = getRequestId(req);
+    const modelNames = buildModelAttemptQueue(req, 'gemini-3.1-flash-image');
+    const requestedModel = modelNames[0];
+    const prompt = String(req.body?.prompt || '').trim();
+
+    if (!prompt) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required field: prompt',
+            type: 'invalid_request_error',
+            code: 'missing_prompt'
+        });
+    }
+
+    const primaryResolved = resolveModel(requestedModel);
+    if (!assertModelBalance(req, res, primaryResolved)) {
+        return;
+    }
+
+    const hubMatch = findImageHubModel(requestedModel);
+    if (hubMatch) {
+        const hubPricing = primaryResolved?.pricing || computeImageHubPricing(hubMatch, config);
+        const requestedN = Math.min(4, Math.max(1, Number(req.body?.n || 1)));
+
+        if (!hubPricing.isFree && req.apiKeyRecord && !req.apiKeyRecord.unlimited) {
+            const expectedCostIdr = Number(hubPricing.perRequestIdr || 0) * requestedN;
+            if (req.apiKeyRecord.balance_idr < expectedCostIdr) {
+                return sendGatewayError(req, res, 402, {
+                    message: `Insufficient IDR balance for ${hubMatch.id} (requires Rp${expectedCostIdr} for ${requestedN} image(s)). Top up or use anima-turbo:free.`,
+                    type: 'insufficient_quota',
+                    code: 'insufficient_balance'
+                });
+            }
+            if (
+                req.apiKeyRecord.credit_limit_idr !== null &&
+                req.apiKeyRecord.credit_limit_idr !== undefined &&
+                req.apiKeyRecord.usage_idr + expectedCostIdr > req.apiKeyRecord.credit_limit_idr
+            ) {
+                return sendGatewayError(req, res, 402, {
+                    message: 'API key credit limit exceeded.',
+                    type: 'insufficient_quota',
+                    code: 'key_credit_limit_exceeded'
+                });
+            }
+        }
+
+        const hubAttempt = {
+            provider: 'image_hub',
+            requestedModel,
+            resolvedModel: primaryResolved || { id: hubMatch.id, category: 'image', pricing: hubPricing },
+            upstreamModelId: hubMatch.id
+        };
+        try {
+            const hubResult = await generateImageHub({
+                modelId: hubMatch.id,
+                prompt,
+                negativePrompt: req.body?.negative_prompt || '',
+                size: req.body?.size || '1024x1536',
+                steps: req.body?.steps || null,
+                cfgScale: req.body?.cfg_scale || null,
+                n: requestedN,
+                config
+            });
+
+            let upstreamCostIdr = 0;
+            let billedCostIdr = 0;
+            if (hubResult.provider === 'civitai' && !hubPricing.isFree) {
+                const buzzToUsd = Math.max(0.0001, Number(config.civitaiBuzzToUsd || 0.001));
+                const usdToIdr = Math.max(1, Number(config.usdToIdr || 18000));
+                const markup = Math.max(1, Number(config.priceMarkup || 1.15));
+                upstreamCostIdr = roundIdr(Number(hubResult.totalBuzzCost || 0) * buzzToUsd * usdToIdr, 2);
+                billedCostIdr = Math.ceil(upstreamCostIdr * markup);
+            }
+
+            hubAttempt.provider = hubResult.provider || 'image_hub';
+
+            recordBillingAndLog({
+                requestId,
+                apiKeyRecord: req.apiKeyRecord,
+                endpoint: '/v1/images/generations',
+                requestedModel,
+                resolvedModel: hubAttempt.resolvedModel,
+                attempt: hubAttempt,
+                fallbackUsed: hubResult.fallbackUsed,
+                stream: false,
+                usage: normalizeUsage(null),
+                count: hubResult.items.length,
+                overrideCost: { upstreamCostIdr, billedCostIdr },
+                statusCode: 200,
+                latencyMs: Date.now() - startTime
+            });
+            setGatewayHeaders(res, hubAttempt, hubResult.fallbackUsed, billedCostIdr, requestId);
+            const data = hubResult.items.map(item => (
+                req.body?.response_format === 'url' && item.url
+                    ? { url: item.url }
+                    : { b64_json: item.b64_json }
+            ));
+            return res.status(200).json({
+                created: Math.floor(Date.now() / 1000),
+                data
+            });
+        } catch (err) {
+            const msg = sanitizeErrorMessage(err.message);
+            recordBillingAndLog({
+                requestId,
+                apiKeyRecord: req.apiKeyRecord,
+                endpoint: '/v1/images/generations',
+                requestedModel,
+                resolvedModel: hubAttempt.resolvedModel,
+                attempt: hubAttempt,
+                fallbackUsed: true,
+                stream: false,
+                usage: normalizeUsage(null),
+                statusCode: 502,
+                latencyMs: Date.now() - startTime,
+                errorMessage: msg
+            });
+            return sendGatewayError(req, res, 502, {
+                message: msg,
+                type: 'upstream_error',
+                code: 'image_hub_failed'
+            });
+        }
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config);
+    if (!attempts.length) {
+        return sendGatewayError(req, res, 503, {
+            message: `No provider configured for image model "${requestedModel}".`,
+            type: 'service_unavailable',
+            code: 'provider_unavailable'
+        });
+    }
+
+    let lastStatus = 502;
+    let lastErrorMessage = 'Image generation failed';
+    let lastAttempt = attempts[0];
+
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        lastAttempt = attempt;
+        const fallbackUsed = i > 0;
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        if (!keys.length) continue;
+
+        const triedKeys = new Set();
+        for (let kTry = 0; kTry < keys.length; kTry++) {
+            const apiKey = pickProviderKey(poolName, keys, triedKeys);
+            if (!apiKey) break;
+            triedKeys.add(apiKey);
+
+            try {
+                const imgItems = await generateImageAttempt(attempt, apiKey, req.body, config.upstreamTimeoutMs, config);
+                const count = Math.max(1, imgItems.length);
+                const { billedCostIdr } = recordBillingAndLog({
+                    requestId,
+                    apiKeyRecord: req.apiKeyRecord,
+                    endpoint: '/v1/images/generations',
+                    requestedModel: attempt.requestedModel,
+                    resolvedModel: attempt.resolvedModel,
+                    attempt,
+                    fallbackUsed,
+                    stream: false,
+                    usage: normalizeUsage(null),
+                    count,
+                    statusCode: 200,
+                    latencyMs: Date.now() - startTime
+                });
+
+                setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+                const data = imgItems.map(imgResult => {
+                    const item = req.body?.response_format === 'url' && imgResult.url
+                        ? { url: imgResult.url }
+                        : { b64_json: imgResult.b64_json };
+                    if (imgResult.revised_prompt) item.revised_prompt = imgResult.revised_prompt;
+                    return item;
+                });
+
+                return res.status(200).json({
+                    created: Math.floor(Date.now() / 1000),
+                    data
+                });
+            } catch (err) {
+                const status = err.status || 502;
+                if ([401, 429].includes(status)) markKeyCooldown(poolName, apiKey);
+                lastStatus = status;
+                lastErrorMessage = sanitizeErrorMessage(err.message);
+                if ([401, 429].includes(status) && kTry < keys.length - 1) {
+                    continue;
+                }
+                if (i < attempts.length - 1 && shouldFallback(status, err.rawText || err.message)) {
+                    break;
+                }
+                i = attempts.length;
+                break;
+            }
+        }
+    }
+
+    recordBillingAndLog({
+        requestId,
+        apiKeyRecord: req.apiKeyRecord,
+        endpoint: '/v1/images/generations',
+        requestedModel: lastAttempt.requestedModel || requestedModel,
+        resolvedModel: lastAttempt.resolvedModel || primaryResolved,
+        attempt: lastAttempt,
+        fallbackUsed: attempts.length > 1,
+        stream: false,
+        usage: normalizeUsage(null),
+        statusCode: lastStatus,
+        latencyMs: Date.now() - startTime,
+        errorMessage: lastErrorMessage
+    });
+
+    return sendGatewayError(req, res, lastStatus, {
+        message: lastErrorMessage,
+        type: mapStatusToErrorType(lastStatus),
+        code: `upstream_${lastStatus}`
+    });
+}
+
+async function proxyImagesEdits(req, res) {
+    const startTime = Date.now();
+    const config = getConfig();
+    const requestId = getRequestId(req);
+    const modelNames = buildModelAttemptQueue(req, 'gemini-3.1-flash-image');
+    const requestedModel = modelNames[0];
+    const file = req.file || (Array.isArray(req.files) ? req.files[0] : null);
+
+    if (!file?.buffer) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required image file field: image',
+            type: 'invalid_request_error',
+            code: 'missing_image'
+        });
+    }
+
+    const primaryResolved = resolveModel(requestedModel);
+    if (!assertModelBalance(req, res, primaryResolved)) {
+        return;
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config);
+    if (!attempts.length) {
+        return sendGatewayError(req, res, 503, {
+            message: `No provider configured for image edit model "${requestedModel}".`,
+            type: 'service_unavailable',
+            code: 'provider_unavailable'
+        });
+    }
+
+    let lastStatus = 502;
+    let lastErrorMessage = 'Image edit failed';
+    let lastAttempt = attempts[0];
+
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        lastAttempt = attempt;
+        const fallbackUsed = i > 0;
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        if (!keys.length) continue;
+
+        const triedKeys = new Set();
+        for (let kTry = 0; kTry < keys.length; kTry++) {
+            const apiKey = pickProviderKey(poolName, keys, triedKeys);
+            if (!apiKey) break;
+            triedKeys.add(apiKey);
+
+            try {
+                const imgItems = await editImageAttempt(attempt, apiKey, {
+                    fileBuffer: file.buffer,
+                    fileMime: file.mimetype,
+                    fileName: file.originalname,
+                    body: req.body || {}
+                }, config.upstreamTimeoutMs, config);
+
+                const count = Math.max(1, imgItems.length);
+                const { billedCostIdr } = recordBillingAndLog({
+                    requestId,
+                    apiKeyRecord: req.apiKeyRecord,
+                    endpoint: '/v1/images/edits',
+                    requestedModel: attempt.requestedModel,
+                    resolvedModel: attempt.resolvedModel,
+                    attempt,
+                    fallbackUsed,
+                    stream: false,
+                    usage: normalizeUsage(null),
+                    count,
+                    statusCode: 200,
+                    latencyMs: Date.now() - startTime
+                });
+
+                setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+                return res.status(200).json({
+                    created: Math.floor(Date.now() / 1000),
+                    data: imgItems.map(imgResult => ({ b64_json: imgResult.b64_json }))
+                });
+            } catch (err) {
+                const status = err.status || 502;
+                if ([401, 429].includes(status)) markKeyCooldown(poolName, apiKey);
+                lastStatus = status;
+                lastErrorMessage = sanitizeErrorMessage(err.message);
+                if ([401, 429].includes(status) && kTry < keys.length - 1) {
+                    continue;
+                }
+                if (i < attempts.length - 1 && shouldFallback(status, err.rawText || err.message)) {
+                    break;
+                }
+                i = attempts.length;
+                break;
+            }
+        }
+    }
+
+    recordBillingAndLog({
+        requestId,
+        apiKeyRecord: req.apiKeyRecord,
+        endpoint: '/v1/images/edits',
+        requestedModel: lastAttempt.requestedModel || requestedModel,
+        resolvedModel: lastAttempt.resolvedModel || primaryResolved,
+        attempt: lastAttempt,
+        fallbackUsed: attempts.length > 1,
+        stream: false,
+        usage: normalizeUsage(null),
+        statusCode: lastStatus,
+        latencyMs: Date.now() - startTime,
+        errorMessage: lastErrorMessage
+    });
+
+    return sendGatewayError(req, res, lastStatus, {
+        message: lastErrorMessage,
+        type: mapStatusToErrorType(lastStatus),
+        code: `upstream_${lastStatus}`
+    });
+}
+
+async function proxyAudioSpeech(req, res) {
+    const startTime = Date.now();
+    const config = getConfig();
+    const requestId = getRequestId(req);
+    const modelNames = buildModelAttemptQueue(req, 'tts-1');
+    const requestedModel = modelNames[0];
+    const input = String(req.body?.input || '').trim();
+
+    if (!input) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required field: input',
+            type: 'invalid_request_error',
+            code: 'missing_input'
+        });
+    }
+
+    const primaryResolved = resolveModel(requestedModel);
+    if (!assertModelBalance(req, res, primaryResolved)) return;
+
+    const attempts = buildCombinedAttempts(modelNames, req, config);
+    if (!attempts.length) {
+        return sendGatewayError(req, res, 503, {
+            message: `No provider configured for audio model "${requestedModel}".`,
+            type: 'service_unavailable',
+            code: 'provider_unavailable'
+        });
+    }
+
+    let lastStatus = 502;
+    let lastErrorMessage = 'Audio synthesis failed';
+    let lastAttempt = attempts[0];
+
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        lastAttempt = attempt;
+        const fallbackUsed = i > 0;
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        const apiKey = pickProviderKey(poolName, keys);
+        if (!apiKey) continue;
+
+        try {
+            const payload = { ...stripGatewayFields(req.body), model: attempt.upstreamModelId };
+            const upstreamRes = await fetchWithTimeout(
+                `${attempt.baseUrl}/audio/speech`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+                    body: JSON.stringify(payload)
+                },
+                config.upstreamTimeoutMs
+            );
+
+            if (!upstreamRes.ok) {
+                const errText = await upstreamRes.text().catch(() => '');
+                if ([401, 429].includes(upstreamRes.status)) markKeyCooldown(poolName, apiKey);
+                lastStatus = upstreamRes.status;
+                lastErrorMessage = parseErrorPayload(errText, `Upstream HTTP ${upstreamRes.status}`);
+                if (i < attempts.length - 1 && shouldFallback(upstreamRes.status, errText)) continue;
+                break;
+            }
+
+            const buf = Buffer.from(await upstreamRes.arrayBuffer());
+            const usage = normalizeUsage(null, input.length, 0);
+            const { billedCostIdr } = recordBillingAndLog({
+                requestId,
+                apiKeyRecord: req.apiKeyRecord,
+                endpoint: '/v1/audio/speech',
+                requestedModel: attempt.requestedModel,
+                resolvedModel: attempt.resolvedModel,
+                attempt,
+                fallbackUsed,
+                stream: false,
+                usage,
+                statusCode: 200,
+                latencyMs: Date.now() - startTime
+            });
+
+            setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+            res.setHeader('Content-Type', upstreamRes.headers.get('content-type') || 'audio/mpeg');
+            return res.status(200).send(buf);
+        } catch (err) {
+            lastStatus = 504;
+            lastErrorMessage = sanitizeErrorMessage(err.message);
+            if (i < attempts.length - 1) continue;
+        }
+    }
+
+    recordBillingAndLog({
+        requestId,
+        apiKeyRecord: req.apiKeyRecord,
+        endpoint: '/v1/audio/speech',
+        requestedModel: lastAttempt.requestedModel || requestedModel,
+        resolvedModel: lastAttempt.resolvedModel || primaryResolved,
+        attempt: lastAttempt,
+        fallbackUsed: attempts.length > 1,
+        stream: false,
+        usage: normalizeUsage(null),
+        statusCode: lastStatus,
+        latencyMs: Date.now() - startTime,
+        errorMessage: lastErrorMessage
+    });
+
+    return sendGatewayError(req, res, lastStatus, {
+        message: lastErrorMessage,
+        type: mapStatusToErrorType(lastStatus),
+        code: `upstream_${lastStatus}`
+    });
+}
+
+async function proxyAudioTranscriptions(req, res) {
+    const startTime = Date.now();
+    const config = getConfig();
+    const requestId = getRequestId(req);
+    const modelNames = buildModelAttemptQueue(req, 'whisper-1');
+    const requestedModel = modelNames[0];
+    const file = req.file || (Array.isArray(req.files) ? req.files[0] : null);
+
+    if (!file?.buffer) {
+        return sendGatewayError(req, res, 400, {
+            message: 'Missing required audio file field: file',
+            type: 'invalid_request_error',
+            code: 'missing_file'
+        });
+    }
+
+    const primaryResolved = resolveModel(requestedModel);
+    if (!assertModelBalance(req, res, primaryResolved)) return;
+
+    const attempts = buildCombinedAttempts(modelNames, req, config);
+    if (!attempts.length) {
+        return sendGatewayError(req, res, 503, {
+            message: `No provider configured for transcription model "${requestedModel}".`,
+            type: 'service_unavailable',
+            code: 'provider_unavailable'
+        });
+    }
+
+    let lastStatus = 502;
+    let lastErrorMessage = 'Audio transcription failed';
+    let lastAttempt = attempts[0];
+
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        lastAttempt = attempt;
+        const fallbackUsed = i > 0;
+        const { poolName, keys } = getKeysForAttempt(attempt, config);
+        const apiKey = pickProviderKey(poolName, keys);
+        if (!apiKey) continue;
+
+        try {
+            const form = new FormData();
+            form.append('model', attempt.upstreamModelId);
+            if (req.body?.language) form.append('language', String(req.body.language));
+            if (req.body?.prompt) form.append('prompt', String(req.body.prompt));
+            if (req.body?.response_format) form.append('response_format', String(req.body.response_format));
+            form.append('file', new Blob([file.buffer], { type: file.mimetype || 'audio/mpeg' }), file.originalname || 'audio.mp3');
+
+            const upstreamRes = await fetchWithTimeout(
+                `${attempt.baseUrl}/audio/transcriptions`,
+                {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${apiKey}` },
+                    body: form
+                },
+                config.upstreamTimeoutMs
+            );
+
+            const text = await upstreamRes.text();
+            if (!upstreamRes.ok) {
+                if ([401, 429].includes(upstreamRes.status)) markKeyCooldown(poolName, apiKey);
+                lastStatus = upstreamRes.status;
+                lastErrorMessage = parseErrorPayload(text, `Upstream HTTP ${upstreamRes.status}`);
+                if (i < attempts.length - 1 && shouldFallback(upstreamRes.status, text)) continue;
+                break;
+            }
+
+            let parsed;
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                parsed = { text };
+            }
+
+            const usage = normalizeUsage(parsed?.usage || null, 0, String(parsed?.text || '').length);
+            const { billedCostIdr } = recordBillingAndLog({
+                requestId,
+                apiKeyRecord: req.apiKeyRecord,
+                endpoint: '/v1/audio/transcriptions',
+                requestedModel: attempt.requestedModel,
+                resolvedModel: attempt.resolvedModel,
+                attempt,
+                fallbackUsed,
+                stream: false,
+                usage,
+                statusCode: 200,
+                latencyMs: Date.now() - startTime
+            });
+
+            setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+            return res.status(200).json(parsed);
+        } catch (err) {
+            lastStatus = 504;
+            lastErrorMessage = sanitizeErrorMessage(err.message);
+            if (i < attempts.length - 1) continue;
+        }
+    }
+
+    recordBillingAndLog({
+        requestId,
+        apiKeyRecord: req.apiKeyRecord,
+        endpoint: '/v1/audio/transcriptions',
+        requestedModel: lastAttempt.requestedModel || requestedModel,
+        resolvedModel: lastAttempt.resolvedModel || primaryResolved,
+        attempt: lastAttempt,
+        fallbackUsed: attempts.length > 1,
+        stream: false,
+        usage: normalizeUsage(null),
+        statusCode: lastStatus,
+        latencyMs: Date.now() - startTime,
+        errorMessage: lastErrorMessage
+    });
+
+    return sendGatewayError(req, res, lastStatus, {
+        message: lastErrorMessage,
+        type: mapStatusToErrorType(lastStatus),
+        code: `upstream_${lastStatus}`
+    });
+}
+
+module.exports = {
+    buildProviderAttemptOrder,
+    shouldFallback,
+    proxyChatCompletions,
+    proxyCompletions,
+    proxyResponses,
+    proxyAnthropicMessages,
+    proxyAnthropicCountTokens,
+    proxyEmbeddings,
+    proxyImagesGenerations,
+    proxyImagesEdits,
+    proxyAudioSpeech,
+    proxyAudioTranscriptions,
+    extractImageFromPayload,
+    extractImagesFromPayload,
+    isSafeExternalUrl
+};
