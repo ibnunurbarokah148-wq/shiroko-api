@@ -1,7 +1,9 @@
 const express = require('express');
 const multer = require('multer');
+const sharp = require('sharp');
 const { getConfig } = require('../config/env');
 const { requireSession } = require('../middlewares/auth.middleware');
+const { rateLimitByUser } = require('../middlewares/rate-limit.middleware');
 const {
     createApiKey,
     listUserApiKeys,
@@ -30,6 +32,11 @@ const proofUpload = multer({
 });
 const ALLOWED_PROOF_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
 
+const MAX_KEYS_PER_USER = 10;
+const MAX_PENDING_INVOICES_PER_USER = 5;
+const topupCreateRateLimit = rateLimitByUser({ maxRequests: 10, windowMs: 15 * 60_000, keyPrefix: 'topup_create' });
+const topupProofRateLimit = rateLimitByUser({ maxRequests: 5, windowMs: 10 * 60_000, keyPrefix: 'topup_proof' });
+
 router.use(requireSession);
 
 router.get('/profile', (req, res) => {
@@ -51,6 +58,19 @@ router.get('/keys', (req, res) => {
 });
 
 router.post('/keys', (req, res) => {
+    if (req.user.role !== 'admin') {
+        const existingKeys = listUserApiKeys(req.user.id);
+        if (existingKeys.length >= MAX_KEYS_PER_USER) {
+            return res.status(400).json({
+                error: {
+                    message: `Maksimal ${MAX_KEYS_PER_USER} API key per akun. Hapus API key lama terlebih dahulu.`,
+                    type: 'invalid_request_error',
+                    code: 'max_keys_reached'
+                }
+            });
+        }
+    }
+
     const name = String(req.body?.name || 'My API Key').trim();
     if (!name || name.length > 80) {
         return res.status(400).json({
@@ -186,7 +206,7 @@ router.get('/topup/invoices', (req, res) => {
     });
 });
 
-router.post('/topup/invoices', async (req, res, next) => {
+router.post('/topup/invoices', topupCreateRateLimit, async (req, res, next) => {
     try {
         const config = getConfig();
         if (!config.staticQris) {
@@ -195,6 +215,18 @@ router.post('/topup/invoices', async (req, res, next) => {
                     message: 'STATIC_QRIS belum dikonfigurasi oleh admin server.',
                     type: 'server_error',
                     code: 'qris_not_configured'
+                }
+            });
+        }
+
+        const existingInvoices = listUserTopupInvoices(req.user.id, 30);
+        const activePendingCount = existingInvoices.filter(inv => inv.status === 'pending').length;
+        if (activePendingCount >= MAX_PENDING_INVOICES_PER_USER) {
+            return res.status(429).json({
+                error: {
+                    message: `Maksimal ${MAX_PENDING_INVOICES_PER_USER} invoice pending bersamaan. Selesaikan atau tunggu invoice sebelumnya kedaluwarsa.`,
+                    type: 'rate_limit_error',
+                    code: 'too_many_pending_invoices'
                 }
             });
         }
@@ -280,7 +312,7 @@ router.get('/topup/invoices/:id', async (req, res, next) => {
     }
 });
 
-router.post('/topup/invoices/:id/proof', proofUpload.single('proof'), async (req, res, next) => {
+router.post('/topup/invoices/:id/proof', topupProofRateLimit, proofUpload.single('proof'), async (req, res, next) => {
     try {
         const inv = getTopupInvoiceById(req.params.id);
         if (!inv || inv.user_id !== req.user.id) {
@@ -321,10 +353,25 @@ router.post('/topup/invoices/:id/proof', proofUpload.single('proof'), async (req
         }
 
         const note = String(req.body?.note || '').trim().slice(0, 300);
-        const proofDataUrl = `data:${mime};base64,${req.file.buffer.toString('base64')}`;
+        let finalBuffer = req.file.buffer;
+        let finalMime = mime;
+        if (mime !== 'image/gif' && finalBuffer.length > 250 * 1024) {
+            try {
+                const compressed = await sharp(finalBuffer)
+                    .rotate()
+                    .resize({ width: 1440, height: 2200, fit: 'inside', withoutEnlargement: true })
+                    .jpeg({ quality: 82, mozjpeg: true })
+                    .toBuffer();
+                if (compressed.length > 0 && compressed.length < finalBuffer.length) {
+                    finalBuffer = compressed;
+                    finalMime = 'image/jpeg';
+                }
+            } catch {}
+        }
+        const proofDataUrl = `data:${finalMime};base64,${finalBuffer.toString('base64')}`;
 
         const submitResult = submitTopupInvoiceProof(inv.id, req.user.id, {
-            proofMime: mime,
+            proofMime: finalMime,
             proofDataUrl,
             note,
             botNotified: false
@@ -343,8 +390,8 @@ router.post('/topup/invoices/:id/proof', proofUpload.single('proof'), async (req
         const botResult = await notifyBotTopupSubmitted(
             {
                 invoice: submitResult.invoice,
-                proofBuffer: req.file.buffer,
-                proofMime: mime,
+                proofBuffer: finalBuffer,
+                proofMime: finalMime,
                 note
             },
             config

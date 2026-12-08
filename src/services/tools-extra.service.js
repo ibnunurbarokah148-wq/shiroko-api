@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const net = require('net');
 const sharp = require('sharp');
 const jsQR = require('jsqr');
-const { isSafeExternalUrl } = require('./upstream.service');
+const { isSafeExternalUrl, safeFetchExternal } = require('./upstream.service');
 const { getConfig } = require('../config/env');
 const { detectImageKind } = require('./tools-maker.service');
 
@@ -169,9 +169,19 @@ async function inspectHttp(urlRaw) {
     }
 
     const started = Date.now();
-    let res = await fetchHttp(normalized, { method: 'HEAD' }, 10000);
+    let res = await safeFetchExternal(
+        normalized,
+        { method: 'HEAD', headers: { 'User-Agent': UA } },
+        10000,
+        { config: getConfig(), fetcher: customExtraFetcher || null, maxRedirects: 4 }
+    );
     if (res.status === 405) {
-        res = await fetchHttp(normalized, { method: 'GET' }, 10000);
+        res = await safeFetchExternal(
+            normalized,
+            { method: 'GET', headers: { 'User-Agent': UA } },
+            10000,
+            { config: getConfig(), fetcher: customExtraFetcher || null, maxRedirects: 4 }
+        );
     }
     const latency_ms = Date.now() - started;
 

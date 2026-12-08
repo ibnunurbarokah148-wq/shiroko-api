@@ -47,18 +47,44 @@ function createApp() {
         next();
     });
 
-    const corsOptions = {
-        origin: config.corsOrigins.length
-            ? (origin, cb) => {
-                if (!origin || config.corsOrigins.includes(origin)) return cb(null, true);
-                return cb(new Error('Origin not allowed by CORS'));
-            }
-            : true,
-        credentials: true,
-        exposedHeaders: EXPOSED_HEADERS
-    };
+    const trustedOrigins = new Set(config.corsOrigins);
+    if (config.publicBaseUrl) {
+        try {
+            trustedOrigins.add(new URL(config.publicBaseUrl).origin);
+        } catch {}
+    }
 
-    app.use(cors(corsOptions));
+    app.use((req, res, next) => {
+        const isPublicApiPath = req.path.startsWith('/v1/') || req.path.startsWith('/api/v1/') || req.path === '/health' || req.path === '/openapi.json';
+        const delegateOptions = (r, cb) => {
+            const origin = r.headers.origin;
+            if (!origin) return cb(null, { origin: false });
+            if (trustedOrigins.has(origin)) {
+                return cb(null, {
+                    origin: true,
+                    credentials: true,
+                    exposedHeaders: EXPOSED_HEADERS
+                });
+            }
+            if (isPublicApiPath) {
+                // Endpoint API key (Bearer) tetap bisa diakses lintas origin tanpa cookie credentials
+                return cb(null, {
+                    origin: '*',
+                    credentials: false,
+                    exposedHeaders: EXPOSED_HEADERS
+                });
+            }
+            if (!trustedOrigins.size && config.nodeEnv !== 'production') {
+                return cb(null, {
+                    origin: true,
+                    credentials: true,
+                    exposedHeaders: EXPOSED_HEADERS
+                });
+            }
+            return cb(null, { origin: false });
+        };
+        return cors(delegateOptions)(req, res, next);
+    });
     app.use(express.json({ limit: config.bodyLimit }));
     app.use(express.urlencoded({ extended: true, limit: config.bodyLimit }));
     app.use(attachSession);

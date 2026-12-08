@@ -22,9 +22,12 @@
     admin: { group: 'Admin', title: 'Panel Admin' }
   };
 
+  // Bersihkan admin secret lama dari localStorage demi keamanan
+  try { localStorage.removeItem(STORAGE_KEYS.adminSecret); } catch {}
+
   const state = {
     apiKey: localStorage.getItem(STORAGE_KEYS.apiKey) || '',
-    adminSecret: localStorage.getItem(STORAGE_KEYS.adminSecret) || '',
+    adminSecret: '',
     apiVerified: false,
     adminVerified: false,
     currentUser: null,
@@ -493,22 +496,11 @@
   }
 
   function updateAuthButton() {
-    const authBtn = $('btn-open-auth');
     const createBtn = $('btn-open-create-key');
     const accLabel = $('btn-open-account-label');
     const heroGoogleLabel = $('btn-hero-google-label');
     const logoutBtn = $('btn-logout');
     const userCreateBtn = $('btn-open-create-user-key');
-
-    if (authBtn) {
-      let label = 'Connect API Key or Admin Secret';
-      if (state.adminVerified && state.apiVerified) label = 'Key + Admin Connected';
-      else if (state.adminVerified) label = 'Admin Connected';
-      else if (state.apiVerified) label = 'API Key Connected';
-      else if (state.apiKey || state.adminSecret) label = 'Check Saved Credentials';
-      authBtn.title = label;
-      authBtn.setAttribute('aria-label', label);
-    }
 
     if (accLabel) {
       if (state.currentUser) {
@@ -1594,8 +1586,9 @@
     $('pg-chat-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!state.apiKey) {
-        showToast('Connect API Key terlebih dahulu.');
-        $('auth-dialog').showModal();
+        showToast('Buat dan aktifkan API Key di menu API Keys terlebih dahulu.');
+        if (state.currentUser) switchView('keys');
+        else openLoginDialog('keys');
         return;
       }
 
@@ -1762,8 +1755,9 @@
     $('pg-image-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!state.apiKey) {
-        showToast('Connect API Key terlebih dahulu.');
-        $('auth-dialog').showModal();
+        showToast('Buat dan aktifkan API Key di menu API Keys terlebih dahulu.');
+        if (state.currentUser) switchView('keys');
+        else openLoginDialog('keys');
         return;
       }
 
@@ -3291,7 +3285,8 @@
     });
 
     $('btn-pg-tool-connect')?.addEventListener('click', () => {
-      $('auth-dialog')?.showModal();
+      if (state.currentUser) switchView('keys');
+      else openLoginDialog('keys');
     });
 
     $('pg-tool-apikey')?.addEventListener('input', updateToolCodeSnippets);
@@ -3334,8 +3329,9 @@
       const customKey = ($('pg-tool-apikey')?.value || '').trim();
       const bearerKey = customKey || state.apiKey;
       if (!bearerKey) {
-        showToast('Hubungkan atau tempel API Key terlebih dahulu.');
-        $('auth-dialog')?.showModal();
+        showToast('Tempel API Key atau buat API Key di menu API Keys terlebih dahulu.');
+        if (state.currentUser) switchView('keys');
+        else openLoginDialog('keys');
         return;
       }
 
@@ -3704,65 +3700,11 @@
   }
 
   function setupAuthAndAdminDialogs() {
-    $('btn-open-auth').addEventListener('click', () => {
-      $('input-api-key').value = state.apiKey;
-      $('input-admin-secret').value = state.adminSecret;
-      $('auth-feedback').hidden = true;
-      $('auth-dialog').showModal();
-    });
-
-    $('btn-clear-auth').addEventListener('click', async () => {
-      localStorage.removeItem(STORAGE_KEYS.apiKey);
-      localStorage.removeItem(STORAGE_KEYS.adminSecret);
-      state.apiKey = '';
-      state.adminSecret = '';
-      state.apiVerified = false;
-      state.adminVerified = false;
-      $('input-api-key').value = '';
-      $('input-admin-secret').value = '';
-      updateAuthButton();
-      loadUserUsage();
-      loadAdminData();
-      await loadCatalog();
-      $('auth-dialog').close();
-      showToast('Kredensial dihapus dari browser.');
-    });
-
-    $('auth-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      state.apiKey = $('input-api-key').value.trim();
-      state.adminSecret = $('input-admin-secret').value.trim();
-
-      if (state.apiKey) localStorage.setItem(STORAGE_KEYS.apiKey, state.apiKey);
-      else localStorage.removeItem(STORAGE_KEYS.apiKey);
-
-      if (state.adminSecret) localStorage.setItem(STORAGE_KEYS.adminSecret, state.adminSecret);
-      else localStorage.removeItem(STORAGE_KEYS.adminSecret);
-
-      const [userOk, adminOk] = await Promise.all([loadUserUsage(), loadAdminData()]);
-      await loadCatalog();
-      const feedback = $('auth-feedback');
-      feedback.hidden = false;
-      feedback.textContent = `API Key: ${state.apiKey ? (userOk ? 'VALID' : 'INVALID') : 'KOSONG'} · Admin Secret: ${state.adminSecret ? (adminOk ? 'VALID' : 'INVALID') : 'KOSONG'}`;
-
-      if ((!state.apiKey || userOk) && (!state.adminSecret || adminOk)) {
-        fetchOpenCodeConfig();
-        setTimeout(() => $('auth-dialog').close(), 400);
-        showToast('Kredensial terverifikasi.');
-      }
-    });
-
-    $('btn-sync-models').addEventListener('click', async () => {
+    $('btn-sync-models')?.addEventListener('click', async () => {
       const btn = $('btn-sync-models');
       btn.disabled = true;
       try {
-        if (state.adminSecret) {
-          const res = await apiFetch('/admin/sync-models', { method: 'POST', useAdmin: true });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          showToast('Katalog model disinkronkan ulang.');
-        } else {
-          showToast('Memuat ulang cache katalog (connect Admin Secret untuk force sync).');
-        }
+        showToast('Memuat ulang katalog model...');
         await Promise.all([loadHealth(), loadCatalog()]);
       } catch (err) {
         showToast('Sync gagal: ' + err.message);
@@ -4154,6 +4096,13 @@
     if (proofForm) {
       proofForm.hidden = inv.status !== 'pending' && inv.status !== 'waiting_approval';
     }
+    const submitProofBtn = $('btn-submit-topup-proof');
+    if (submitProofBtn) {
+      submitProofBtn.disabled = false;
+      submitProofBtn.textContent = inv.status === 'waiting_approval'
+        ? 'Kirim Ulang Bukti'
+        : 'Kirim Bukti Pembayaran';
+    }
     if ($('topup-proof-feedback')) {
       if (inv.status === 'waiting_approval') {
         $('topup-proof-feedback').textContent = inv.bot_notified
@@ -4359,8 +4308,21 @@
         showToast('Pilih gambar bukti transfer terlebih dahulu.');
         return;
       }
+      if (file.size > 5 * 1024 * 1024) {
+        showToast('Ukuran gambar maksimal 5 MB.');
+        return;
+      }
       const submitBtn = $('btn-submit-topup-proof');
+      const feedbackEl = $('topup-proof-feedback');
+      const defaultLabel = activeQrisInvoice.status === 'waiting_approval'
+        ? 'Kirim Ulang Bukti'
+        : 'Kirim Bukti Pembayaran';
       submitBtn.disabled = true;
+      submitBtn.textContent = 'Mengirim bukti...';
+      if (feedbackEl) feedbackEl.textContent = 'Mengunggah bukti pembayaran...';
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
       try {
         const form = new FormData();
         form.append('proof', file);
@@ -4368,13 +4330,21 @@
         const res = await fetch(`/api/user/topup/invoices/${encodeURIComponent(activeQrisInvoice.id)}/proof`, {
           method: 'POST',
           credentials: 'same-origin',
-          body: form
+          body: form,
+          signal: controller.signal
         });
-        const data = await res.json();
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {}
         if (!res.ok) {
-          showToast(data?.error?.message || 'Gagal mengupload bukti transfer.');
+          const msg = data?.error?.message || `Gagal mengupload bukti transfer (HTTP ${res.status}).`;
+          if (feedbackEl) feedbackEl.textContent = msg;
+          showToast(msg);
           return;
         }
+        if (fileInput) fileInput.value = '';
         renderActiveQrisInvoice(data.invoice, $('qris-qr-img')?.src || '');
         await loadTopupConfigAndInvoices();
         showToast(
@@ -4383,9 +4353,17 @@
             : 'Bukti tersimpan dan menunggu konfirmasi Admin.'
         );
       } catch (err) {
-        showToast('Upload error: ' + err.message);
+        const msg = err?.name === 'AbortError'
+          ? 'Upload timeout (35 detik). Cek koneksi lalu coba kirim ulang.'
+          : ('Upload error: ' + err.message);
+        if (feedbackEl) feedbackEl.textContent = msg;
+        showToast(msg);
       } finally {
+        clearTimeout(timeoutId);
         submitBtn.disabled = false;
+        submitBtn.textContent = activeQrisInvoice?.status === 'waiting_approval'
+          ? 'Kirim Ulang Bukti'
+          : defaultLabel;
       }
     });
   }

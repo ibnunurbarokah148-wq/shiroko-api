@@ -290,9 +290,6 @@
         <button type="button" class="icon-btn" id="btn-sync-models" title="Sync live model catalog" aria-label="Sync live model catalog">
           <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-refresh"></use></svg>
         </button>
-        <button type="button" class="icon-btn" id="btn-open-auth" title="Connect API Key or Admin Secret" aria-label="Connect API Key or Admin Secret">
-          <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-key"></use></svg>
-        </button>
         <button type="button" class="ws-docs-link" data-jump="docs">
           <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-book"></use></svg>
           <span>Dokumentasi</span>
@@ -929,7 +926,7 @@
                 <label class="field-label" for="pg-tool-apikey">API KEY</label>
                 <div class="pg-apikey-row">
                   <input type="password" id="pg-tool-apikey" autocomplete="off" placeholder="Otomatis dari key aktif atau tempel sk-shiroko-...">
-                  <button type="button" class="btn btn-sm" id="btn-pg-tool-connect">CONNECT KEY</button>
+                  <button type="button" class="btn btn-sm" id="btn-pg-tool-connect">KELOLA API KEY</button>
                 </div>
                 <span class="field-hint">Menggunakan API key aktif di browser, atau tempel key langsung untuk pengujian cepat.</span>
               </div>
@@ -1511,7 +1508,7 @@
                         <button type="button" class="btn btn-primary btn-sm" id="btn-download-opencode">DOWNLOAD OPENCODE.JSON</button>
                       </div>
                     </div>
-                    <pre id="opencode-config-pre" class="code-output">Sign in dengan Google atau Connect API Key lalu klik "REFRESH CONFIG" untuk memuat opencode.json...</pre>
+                    <pre id="opencode-config-pre" class="code-output">Sign in dengan Google lalu klik "REFRESH CONFIG" untuk memuat opencode.json...</pre>
                   </div>
 
                   <div class="two-col-grid">
@@ -1845,38 +1842,6 @@
       </div>
     </div>
   </footer>
-
-  <!-- MODAL: CONNECT CREDENTIALS (BYOK / ADMIN) -->
-  <dialog id="auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
-    <form method="dialog" id="auth-form" class="dialog-form">
-      <div class="dialog-head">
-        <h2 id="auth-dialog-title">Connect Gateway Credentials</h2>
-        <button type="button" class="btn btn-ghost" data-close-dialog="auth-dialog" aria-label="Close dialog">
-          <svg class="svg-icon" width="16" height="16" aria-hidden="true"><use href="#ico-close"></use></svg>
-        </button>
-      </div>
-      <p class="muted small">Disimpan lokal di browser (<code>localStorage</code>) untuk uji cepat di Playground atau akses Admin Console.</p>
-
-      <label class="field">
-        <span class="field-label">API Key (Bearer sk-...)</span>
-        <input type="password" id="input-api-key" autocomplete="off" placeholder="sk-shiroko-...">
-      </label>
-
-      <label class="field">
-        <span class="field-label">Admin Secret (x-admin-secret, opsional)</span>
-        <input type="password" id="input-admin-secret" autocomplete="off" placeholder="adm-...">
-      </label>
-
-      <p id="auth-feedback" class="feedback-msg" hidden></p>
-
-      <div class="dialog-actions">
-        <button type="button" class="btn btn-danger" id="btn-clear-auth">CLEAR</button>
-        <div class="spacer"></div>
-        <button type="button" class="btn" data-close-dialog="auth-dialog">CLOSE</button>
-        <button type="submit" class="btn btn-primary" id="btn-save-auth">VERIFY &amp; SAVE</button>
-      </div>
-    </form>
-  </dialog>
 
   <!-- MODAL: GOOGLE-ONLY ACCOUNT SIGN IN -->
   <dialog id="account-dialog" closedby="any" aria-labelledby="account-dialog-title">

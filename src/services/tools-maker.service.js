@@ -1,6 +1,6 @@
 const sharp = require('sharp');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
-const { isSafeExternalUrl } = require('./upstream.service');
+const { isSafeExternalUrl, safeFetchExternal } = require('./upstream.service');
 const { getConfig } = require('../config/env');
 
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -73,25 +73,21 @@ async function resolveImageBuffer({ fileBuffer, imageBase64, imageUrl, required 
         if (!isSafeExternalUrl(normalized, getConfig())) {
             throw makeError('URL gambar tidak valid atau mengarah ke jaringan privat.', 400);
         }
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12000);
-        try {
-            const res = await getMakerFetcher()(normalized, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Shiroko-API/2.0)' },
-                signal: controller.signal
-            });
-            if (!res.ok) {
-                throw makeError(`Gagal mengunduh gambar sumber (HTTP ${res.status}).`, 400);
-            }
-            const arr = await res.arrayBuffer();
-            const buf = Buffer.from(arr);
-            if (!buf.length || buf.length > MAX_IMAGE_BYTES || !detectImageKind(buf)) {
-                throw makeError('URL tidak mengembalikan gambar PNG, JPEG, atau WebP yang valid.', 400);
-            }
-            return buf;
-        } finally {
-            clearTimeout(timer);
+        const res = await safeFetchExternal(
+            normalized,
+            { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Shiroko-API/2.0)' } },
+            12000,
+            { config: getConfig(), fetcher: customMakerFetcher || null, maxRedirects: 4 }
+        );
+        if (!res.ok) {
+            throw makeError(`Gagal mengunduh gambar sumber (HTTP ${res.status}).`, 400);
         }
+        const arr = await res.arrayBuffer();
+        const buf = Buffer.from(arr);
+        if (!buf.length || buf.length > MAX_IMAGE_BYTES || !detectImageKind(buf)) {
+            throw makeError('URL tidak mengembalikan gambar PNG, JPEG, atau WebP yang valid.', 400);
+        }
+        return buf;
     }
 
     if (required) {

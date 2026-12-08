@@ -6,6 +6,7 @@ const { getToolPriceIdr, getToolPricingSummary } = require('../config/tool-prici
 const { requireApiKey, sendGatewayError } = require('../middlewares/auth.middleware');
 const { rateLimitByKey } = require('../middlewares/rate-limit.middleware');
 const { deductBalance, logUsage } = require('../db/database');
+const { acquireBudgetSlot } = require('../services/balance-guard.service');
 const downloader = require('../services/tools-downloader.service');
 const utils = require('../services/tools-utility.service');
 const maker = require('../services/tools-maker.service');
@@ -149,6 +150,19 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
         return;
     }
 
+    const slot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: costIdr,
+        maxConcurrent: 10,
+        requirePositive: costIdr > 0
+    });
+    if (!slot.ok) {
+        return sendGatewayError(req, res, slot.status, {
+            message: slot.message,
+            type: slot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: slot.code
+        });
+    }
+
     try {
         const result = await fn();
         if (req.apiKeyRecord?.id && costIdr > 0) {
@@ -212,6 +226,8 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
             type: status === 400 ? 'invalid_request_error' : status === 404 ? 'not_found_error' : 'upstream_error',
             code: status === 400 ? 'invalid_tool_input' : status === 404 ? 'tool_not_found' : 'tool_execution_error'
         });
+    } finally {
+        slot.release();
     }
 }
 

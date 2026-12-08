@@ -4,6 +4,32 @@ const { verifyApiKey, getSessionWithUser } = require('../db/database');
 const { resolveModel } = require('../services/model-catalog.service');
 const { SESSION_COOKIE_NAME, parseCookies, hashToken } = require('../services/auth.service');
 
+const adminFailBuckets = new Map();
+const ADMIN_FAIL_MAX = 10;
+const ADMIN_FAIL_WINDOW_MS = 15 * 60_000;
+
+function checkAdminFailBlocked(ip) {
+    const now = Date.now();
+    const list = (adminFailBuckets.get(ip) || []).filter(ts => now - ts < ADMIN_FAIL_WINDOW_MS);
+    if (!list.length) {
+        adminFailBuckets.delete(ip);
+        return { blocked: false, retryAfterSec: 0 };
+    }
+    adminFailBuckets.set(ip, list);
+    if (list.length >= ADMIN_FAIL_MAX) {
+        const retryAfterSec = Math.max(1, Math.ceil((ADMIN_FAIL_WINDOW_MS - (now - list[0])) / 1000));
+        return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+}
+
+function recordAdminFailure(ip) {
+    const now = Date.now();
+    const list = (adminFailBuckets.get(ip) || []).filter(ts => now - ts < ADMIN_FAIL_WINDOW_MS);
+    list.push(now);
+    adminFailBuckets.set(ip, list);
+}
+
 function extractBearerOrHeaderKey(req) {
     const auth = String(req.headers.authorization || '').trim();
     if (auth.toLowerCase().startsWith('bearer ')) {
@@ -202,13 +228,28 @@ function requireAdmin(req, res, next) {
         });
     }
 
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    const failCheck = checkAdminFailBlocked(clientIp);
+    if (failCheck.blocked) {
+        res.setHeader('Retry-After', String(failCheck.retryAfterSec));
+        return res.status(429).json({
+            error: {
+                message: `Too many failed admin authentication attempts. Retry after ${failCheck.retryAfterSec}s.`,
+                type: 'rate_limit_error',
+                code: 'rate_limit_exceeded'
+            }
+        });
+    }
+
     const headerSecret = String(req.headers['x-admin-secret'] || '').trim();
     const bearer = extractBearerOrHeaderKey(req);
 
     if (timingSafeEqualStr(headerSecret, config.adminSecret) || timingSafeEqualStr(bearer, config.adminSecret)) {
+        adminFailBuckets.delete(clientIp);
         return next();
     }
 
+    recordAdminFailure(clientIp);
     return res.status(401).json({
         error: { message: 'Unauthorized admin request.', type: 'invalid_request_error', code: 'unauthorized' }
     });

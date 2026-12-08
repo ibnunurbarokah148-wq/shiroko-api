@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const dns = require('dns').promises;
 const net = require('net');
 const { getConfig } = require('../config/env');
 const { resolveModel } = require('./model-catalog.service');
@@ -6,6 +7,7 @@ const { calculateRequestCost, roundIdr } = require('./pricing.service');
 const { findImageHubModel, computeImageHubPricing, generateImageHub } = require('./image-hub.service');
 const { deductBalance, logUsage } = require('../db/database');
 const { sendGatewayError, assertModelBalance } = require('../middlewares/auth.middleware');
+const { canAffordModel, acquireBudgetSlot } = require('./balance-guard.service');
 
 const KEY_COOLDOWN_MS = 30_000;
 const keyCursors = new Map();
@@ -305,7 +307,7 @@ function buildModelAttemptQueue(req, defaultModel = null) {
     const extraModels = Array.isArray(req.body?.models)
         ? req.body.models.map(m => String(m || '').trim()).filter(Boolean)
         : [];
-    const modelNames = [...new Set([primaryModel, ...extraModels].filter(Boolean))];
+    const modelNames = [...new Set([primaryModel, ...extraModels].filter(Boolean))].slice(0, 5);
     return modelNames;
 }
 
@@ -386,18 +388,54 @@ async function proxyOpenAIEndpoint({
     let lastStatus = 502;
     let lastErrorMessage = 'All upstream providers failed.';
     let lastAttempt = attempts[0];
+    let balanceBlocked = null;
     const promptChars = estimatePromptChars(req.body);
     const basePayload = stripGatewayFields(req.body);
-    if (injectStreamUsage && isStream && basePayload.stream_options?.include_usage !== false) {
+    if (!req.apiKeyRecord?.unlimited && basePayload.n !== undefined) {
+        const parsedN = Math.floor(Number(basePayload.n));
+        if (!Number.isFinite(parsedN) || parsedN < 1) basePayload.n = 1;
+        else if (parsedN > 4) basePayload.n = 4;
+    }
+    if (injectStreamUsage && isStream) {
         basePayload.stream_options = { ...(basePayload.stream_options || {}), include_usage: true };
     }
 
+    const estPromptCost = !primaryResolved?.pricing?.isFree
+        ? Number(
+            calculateRequestCost({
+                modelEntry: primaryResolved,
+                providerUsed: attempts[0]?.provider,
+                usage: normalizeUsage(null, promptChars, 0),
+                count: Number(basePayload.n || 1),
+                config
+            }).billedCostIdr || 0
+        )
+        : 0;
+    const budgetSlot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: estPromptCost,
+        maxConcurrent: 6,
+        requirePositive: !primaryResolved?.pricing?.isFree
+    });
+    if (!budgetSlot.ok) {
+        return sendGatewayError(req, res, budgetSlot.status, {
+            message: budgetSlot.message,
+            type: budgetSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: budgetSlot.code
+        });
+    }
+
+    try {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
         const resolvedModel = attempt.resolvedModel;
 
-        if (req.apiKeyRecord && !req.apiKeyRecord.unlimited && req.apiKeyRecord.balance_idr <= 0 && !resolvedModel?.pricing?.isFree) {
+        const afford = canAffordModel(req.apiKeyRecord, resolvedModel, {
+            count: Number(basePayload.n || 1),
+            alreadyReservedIdr: estPromptCost
+        });
+        if (!afford.ok) {
+            balanceBlocked = afford;
             continue;
         }
 
@@ -543,26 +581,30 @@ async function proxyOpenAIEndpoint({
                                 } catch {}
                             }
                         }
+                    } catch (streamErr) {
+                        // Tetap tagih token yang sudah terkirim meskipun client memutus koneksi di tengah stream
+                        if (!ac.signal.aborted) {
+                            throw streamErr;
+                        }
                     } finally {
                         res.off('close', onClientClose);
                         if (!res.writableEnded) res.end();
+                        const finalRawUsage = anthropicUsage || capturedUsage;
+                        const usage = normalizeUsage(finalRawUsage, promptChars, completionChars);
+                        recordBillingAndLog({
+                            requestId,
+                            apiKeyRecord: req.apiKeyRecord,
+                            endpoint,
+                            requestedModel: attempt.requestedModel,
+                            resolvedModel,
+                            attempt,
+                            fallbackUsed,
+                            stream: true,
+                            usage,
+                            statusCode: 200,
+                            latencyMs: Date.now() - startTime
+                        });
                     }
-
-                    const finalRawUsage = anthropicUsage || capturedUsage;
-                    const usage = normalizeUsage(finalRawUsage, promptChars, completionChars);
-                    recordBillingAndLog({
-                        requestId,
-                        apiKeyRecord: req.apiKeyRecord,
-                        endpoint,
-                        requestedModel: attempt.requestedModel,
-                        resolvedModel,
-                        attempt,
-                        fallbackUsed,
-                        stream: true,
-                        usage,
-                        statusCode: 200,
-                        latencyMs: Date.now() - startTime
-                    });
                     return;
                 }
 
@@ -648,6 +690,14 @@ async function proxyOpenAIEndpoint({
         }
     }
 
+    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'All upstream providers failed.') {
+        return sendGatewayError(req, res, balanceBlocked.status, {
+            message: balanceBlocked.message,
+            type: 'insufficient_quota',
+            code: balanceBlocked.code
+        });
+    }
+
     recordBillingAndLog({
         requestId,
         apiKeyRecord: req.apiKeyRecord,
@@ -668,6 +718,9 @@ async function proxyOpenAIEndpoint({
         type: mapStatusToErrorType(lastStatus),
         code: `upstream_${lastStatus}`
     });
+    } finally {
+        budgetSlot.release();
+    }
 }
 
 async function proxyChatCompletions(req, res) {
@@ -804,17 +857,36 @@ async function proxyEmbeddings(req, res) {
 
 function isPrivateIp(ip) {
     if (!ip) return true;
-    if (net.isIPv4(ip)) {
-        const [a, b] = ip.split('.').map(Number);
+    const clean = String(ip).trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+    if (!clean) return true;
+    if (net.isIPv4(clean)) {
+        const [a, b] = clean.split('.').map(Number);
         if (a === 10 || a === 127 || a === 0) return true;
         if (a === 169 && b === 254) return true;
         if (a === 192 && b === 168) return true;
         if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        if (a === 192 && b === 0) return true;
+        if (a === 198 && (b === 18 || b === 19)) return true;
+        if (a >= 224) return true;
         return false;
     }
-    if (net.isIPv6(ip)) {
-        const low = ip.toLowerCase();
-        if (low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe80')) {
+    if (net.isIPv6(clean)) {
+        if (clean === '::1' || clean === '::') return true;
+        if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb') || clean.startsWith('ff')) {
+            return true;
+        }
+        // IPv4-mapped IPv6: ::ffff:127.0.0.1 atau ::ffff:7f00:1
+        if (clean.startsWith('::ffff:')) {
+            const mapped = clean.slice(7);
+            if (net.isIPv4(mapped)) return isPrivateIp(mapped);
+            const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+            if (hexMatch) {
+                const hi = parseInt(hexMatch[1], 16);
+                const lo = parseInt(hexMatch[2], 16);
+                const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+                return isPrivateIp(v4);
+            }
             return true;
         }
         return false;
@@ -826,14 +898,86 @@ function isSafeExternalUrl(urlStr, config = getConfig()) {
     try {
         const parsed = new URL(urlStr);
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (parsed.username || parsed.password) return false;
         if (config.allowPrivateImageFetch) return true;
-        const host = parsed.hostname.toLowerCase();
-        if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
-        if (isPrivateIp(host.replace(/^\[|\]$/g, ''))) return false;
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) {
+            return false;
+        }
+        if (isPrivateIp(host)) return false;
         return true;
     } catch {
         return false;
     }
+}
+
+async function assertSafeExternalUrlDns(urlStr, config = getConfig()) {
+    if (!isSafeExternalUrl(urlStr, config)) {
+        return false;
+    }
+    if (config.allowPrivateImageFetch) return true;
+    try {
+        const parsed = new URL(urlStr);
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (net.isIP(host)) {
+            return !isPrivateIp(host);
+        }
+        const resolved = await dns.lookup(host, { all: true });
+        if (!Array.isArray(resolved) || !resolved.length) return false;
+        for (const entry of resolved) {
+            if (isPrivateIp(entry.address)) return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function safeFetchExternal(urlStr, options = {}, timeoutMs = 15000, { config = getConfig(), fetcher = null, maxRedirects = 5 } = {}) {
+    const doFetch = fetcher || fetch;
+    const isCustomTestFetcher = Boolean(fetcher && fetcher !== fetch);
+    let currentUrl = String(urlStr);
+
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+        const safe = isCustomTestFetcher
+            ? isSafeExternalUrl(currentUrl, config)
+            : await assertSafeExternalUrlDns(currentUrl, config);
+        if (!safe) {
+            const err = new Error('Blocked unsafe external URL.');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(new Error('External fetch timeout')), timeoutMs);
+        let res;
+        try {
+            res = await doFetch(currentUrl, {
+                ...options,
+                redirect: 'manual',
+                signal: controller.signal
+            });
+        } finally {
+            clearTimeout(timer);
+        }
+
+        if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers?.get?.('location');
+            if (!loc) return res;
+            if (hop === maxRedirects) {
+                const err = new Error('Too many redirects.');
+                err.statusCode = 400;
+                throw err;
+            }
+            currentUrl = new URL(loc, currentUrl).toString();
+            continue;
+        }
+        return res;
+    }
+
+    const err = new Error('Too many redirects.');
+    err.statusCode = 400;
+    throw err;
 }
 
 async function resolveSingleImageEntry(rawUrl, revisedPrompt, timeoutMs, config) {
@@ -843,10 +987,7 @@ async function resolveSingleImageEntry(rawUrl, revisedPrompt, timeoutMs, config)
         if (m) return { b64_json: m[2], ...(revisedPrompt ? { revised_prompt: revisedPrompt } : {}) };
     }
     if (/^https?:\/\//i.test(rawUrl)) {
-        if (!isSafeExternalUrl(rawUrl, config)) {
-            throw new Error('Blocked unsafe external image URL.');
-        }
-        const imgRes = await fetchWithTimeout(rawUrl, {}, timeoutMs);
+        const imgRes = await safeFetchExternal(rawUrl, {}, timeoutMs, { config });
         if (!imgRes.ok) throw new Error(`Failed to fetch image URL: HTTP ${imgRes.status}`);
         const buf = Buffer.from(await imgRes.arrayBuffer());
         return { b64_json: buf.toString('base64'), url: rawUrl, ...(revisedPrompt ? { revised_prompt: revisedPrompt } : {}) };
@@ -921,11 +1062,11 @@ async function extractImageFromPayload(data, timeoutMs = 30000) {
     return items[0];
 }
 
-async function generateImageAttempt(attempt, apiKey, body, timeoutMs, config = getConfig()) {
+async function generateImageAttempt(attempt, apiKey, body, timeoutMs, config = getConfig(), maxN = 4) {
     const modelId = attempt.upstreamModelId;
     const isMultimodal = /(gpt-4o-image|gemini-.*image|gemini-nano-banana)/i.test(modelId);
     const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
-    const n = Math.min(10, Math.max(1, Number(body.n || 1)));
+    const n = Math.min(maxN, Math.max(1, Math.floor(Number(body.n || 1)) || 1));
 
     if (!isMultimodal || attempt.provider === 'tokenmurah') {
         const genPayload = {
@@ -983,13 +1124,13 @@ async function generateImageAttempt(attempt, apiKey, body, timeoutMs, config = g
     return await extractImagesFromPayload(chatData, timeoutMs, n, config);
 }
 
-async function editImageAttempt(attempt, apiKey, { fileBuffer, fileMime, fileName, body }, timeoutMs, config = getConfig()) {
+async function editImageAttempt(attempt, apiKey, { fileBuffer, fileMime, fileName, body }, timeoutMs, config = getConfig(), maxN = 4) {
     const modelId = attempt.upstreamModelId;
     const form = new FormData();
     form.append('model', modelId);
     form.append('prompt', body.prompt || '');
     if (body.size) form.append('size', body.size);
-    const n = Math.min(10, Math.max(1, Number(body.n || 1)));
+    const n = Math.min(maxN, Math.max(1, Math.floor(Number(body.n || 1)) || 1));
     if (body.n) form.append('n', String(n));
     form.append('image', new Blob([fileBuffer], { type: fileMime || 'image/png' }), fileName || 'image.png');
 
@@ -1102,6 +1243,19 @@ async function proxyImagesGenerations(req, res) {
             resolvedModel: primaryResolved || { id: hubMatch.id, category: 'image', pricing: hubPricing },
             upstreamModelId: hubMatch.id
         };
+        const expectedHubCostIdr = hubPricing.isFree ? 0 : Number(hubPricing.perRequestIdr || 0) * requestedN;
+        const hubSlot = acquireBudgetSlot(req.apiKeyRecord, {
+            estimatedCostIdr: expectedHubCostIdr,
+            maxConcurrent: 4,
+            requirePositive: !hubPricing.isFree
+        });
+        if (!hubSlot.ok) {
+            return sendGatewayError(req, res, hubSlot.status, {
+                message: hubSlot.message,
+                type: hubSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+                code: hubSlot.code
+            });
+        }
         try {
             const hubResult = await generateImageHub({
                 modelId: hubMatch.id,
@@ -1172,6 +1326,8 @@ async function proxyImagesGenerations(req, res) {
                 type: 'upstream_error',
                 code: 'image_hub_failed'
             });
+        } finally {
+            hubSlot.release();
         }
     }
 
@@ -1184,13 +1340,41 @@ async function proxyImagesGenerations(req, res) {
         });
     }
 
+    const maxImageN = req.apiKeyRecord?.unlimited ? 10 : 4;
+    const requestedN = Math.min(maxImageN, Math.max(1, Math.floor(Number(req.body?.n || 1)) || 1));
+    const estImageCost = !primaryResolved?.pricing?.isFree
+        ? Number(primaryResolved?.pricing?.perRequestIdr || 0) * requestedN
+        : 0;
+    const imgSlot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: estImageCost,
+        maxConcurrent: 4,
+        requirePositive: !primaryResolved?.pricing?.isFree
+    });
+    if (!imgSlot.ok) {
+        return sendGatewayError(req, res, imgSlot.status, {
+            message: imgSlot.message,
+            type: imgSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: imgSlot.code
+        });
+    }
+
     let lastStatus = 502;
     let lastErrorMessage = 'Image generation failed';
     let lastAttempt = attempts[0];
+    let balanceBlocked = null;
 
+    try {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
+            count: requestedN,
+            alreadyReservedIdr: estImageCost
+        });
+        if (!afford.ok) {
+            balanceBlocked = afford;
+            continue;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         if (!keys.length) continue;
@@ -1202,7 +1386,7 @@ async function proxyImagesGenerations(req, res) {
             triedKeys.add(apiKey);
 
             try {
-                const imgItems = await generateImageAttempt(attempt, apiKey, req.body, config.upstreamTimeoutMs, config);
+                const imgItems = await generateImageAttempt(attempt, apiKey, req.body, config.upstreamTimeoutMs, config, maxImageN);
                 const count = Math.max(1, imgItems.length);
                 const { billedCostIdr } = recordBillingAndLog({
                     requestId,
@@ -1249,6 +1433,14 @@ async function proxyImagesGenerations(req, res) {
         }
     }
 
+    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Image generation failed') {
+        return sendGatewayError(req, res, balanceBlocked.status, {
+            message: balanceBlocked.message,
+            type: 'insufficient_quota',
+            code: balanceBlocked.code
+        });
+    }
+
     recordBillingAndLog({
         requestId,
         apiKeyRecord: req.apiKeyRecord,
@@ -1269,6 +1461,9 @@ async function proxyImagesGenerations(req, res) {
         type: mapStatusToErrorType(lastStatus),
         code: `upstream_${lastStatus}`
     });
+    } finally {
+        imgSlot.release();
+    }
 }
 
 async function proxyImagesEdits(req, res) {
@@ -1301,13 +1496,41 @@ async function proxyImagesEdits(req, res) {
         });
     }
 
+    const maxImageN = req.apiKeyRecord?.unlimited ? 10 : 4;
+    const requestedN = Math.min(maxImageN, Math.max(1, Math.floor(Number(req.body?.n || 1)) || 1));
+    const estEditCost = !primaryResolved?.pricing?.isFree
+        ? Number(primaryResolved?.pricing?.perRequestIdr || 0) * requestedN
+        : 0;
+    const editSlot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: estEditCost,
+        maxConcurrent: 4,
+        requirePositive: !primaryResolved?.pricing?.isFree
+    });
+    if (!editSlot.ok) {
+        return sendGatewayError(req, res, editSlot.status, {
+            message: editSlot.message,
+            type: editSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: editSlot.code
+        });
+    }
+
     let lastStatus = 502;
     let lastErrorMessage = 'Image edit failed';
     let lastAttempt = attempts[0];
+    let balanceBlocked = null;
 
+    try {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
+            count: requestedN,
+            alreadyReservedIdr: estEditCost
+        });
+        if (!afford.ok) {
+            balanceBlocked = afford;
+            continue;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         if (!keys.length) continue;
@@ -1324,7 +1547,7 @@ async function proxyImagesEdits(req, res) {
                     fileMime: file.mimetype,
                     fileName: file.originalname,
                     body: req.body || {}
-                }, config.upstreamTimeoutMs, config);
+                }, config.upstreamTimeoutMs, config, maxImageN);
 
                 const count = Math.max(1, imgItems.length);
                 const { billedCostIdr } = recordBillingAndLog({
@@ -1364,6 +1587,14 @@ async function proxyImagesEdits(req, res) {
         }
     }
 
+    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Image edit failed') {
+        return sendGatewayError(req, res, balanceBlocked.status, {
+            message: balanceBlocked.message,
+            type: 'insufficient_quota',
+            code: balanceBlocked.code
+        });
+    }
+
     recordBillingAndLog({
         requestId,
         apiKeyRecord: req.apiKeyRecord,
@@ -1384,6 +1615,9 @@ async function proxyImagesEdits(req, res) {
         type: mapStatusToErrorType(lastStatus),
         code: `upstream_${lastStatus}`
     });
+    } finally {
+        editSlot.release();
+    }
 }
 
 async function proxyAudioSpeech(req, res) {
@@ -1414,13 +1648,33 @@ async function proxyAudioSpeech(req, res) {
         });
     }
 
+    const speechSlot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: 0,
+        maxConcurrent: 4,
+        requirePositive: !primaryResolved?.pricing?.isFree
+    });
+    if (!speechSlot.ok) {
+        return sendGatewayError(req, res, speechSlot.status, {
+            message: speechSlot.message,
+            type: speechSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: speechSlot.code
+        });
+    }
+
     let lastStatus = 502;
     let lastErrorMessage = 'Audio synthesis failed';
     let lastAttempt = attempts[0];
+    let balanceBlocked = null;
 
+    try {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel);
+        if (!afford.ok) {
+            balanceBlocked = afford;
+            continue;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         const apiKey = pickProviderKey(poolName, keys);
@@ -1473,6 +1727,14 @@ async function proxyAudioSpeech(req, res) {
         }
     }
 
+    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Audio synthesis failed') {
+        return sendGatewayError(req, res, balanceBlocked.status, {
+            message: balanceBlocked.message,
+            type: 'insufficient_quota',
+            code: balanceBlocked.code
+        });
+    }
+
     recordBillingAndLog({
         requestId,
         apiKeyRecord: req.apiKeyRecord,
@@ -1493,6 +1755,9 @@ async function proxyAudioSpeech(req, res) {
         type: mapStatusToErrorType(lastStatus),
         code: `upstream_${lastStatus}`
     });
+    } finally {
+        speechSlot.release();
+    }
 }
 
 async function proxyAudioTranscriptions(req, res) {
@@ -1523,13 +1788,33 @@ async function proxyAudioTranscriptions(req, res) {
         });
     }
 
+    const sttSlot = acquireBudgetSlot(req.apiKeyRecord, {
+        estimatedCostIdr: 0,
+        maxConcurrent: 4,
+        requirePositive: !primaryResolved?.pricing?.isFree
+    });
+    if (!sttSlot.ok) {
+        return sendGatewayError(req, res, sttSlot.status, {
+            message: sttSlot.message,
+            type: sttSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
+            code: sttSlot.code
+        });
+    }
+
     let lastStatus = 502;
     let lastErrorMessage = 'Audio transcription failed';
     let lastAttempt = attempts[0];
+    let balanceBlocked = null;
 
+    try {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel);
+        if (!afford.ok) {
+            balanceBlocked = afford;
+            continue;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         const apiKey = pickProviderKey(poolName, keys);
@@ -1593,6 +1878,14 @@ async function proxyAudioTranscriptions(req, res) {
         }
     }
 
+    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Audio transcription failed') {
+        return sendGatewayError(req, res, balanceBlocked.status, {
+            message: balanceBlocked.message,
+            type: 'insufficient_quota',
+            code: balanceBlocked.code
+        });
+    }
+
     recordBillingAndLog({
         requestId,
         apiKeyRecord: req.apiKeyRecord,
@@ -1613,6 +1906,9 @@ async function proxyAudioTranscriptions(req, res) {
         type: mapStatusToErrorType(lastStatus),
         code: `upstream_${lastStatus}`
     });
+    } finally {
+        sttSlot.release();
+    }
 }
 
 module.exports = {
@@ -1630,5 +1926,8 @@ module.exports = {
     proxyAudioTranscriptions,
     extractImageFromPayload,
     extractImagesFromPayload,
-    isSafeExternalUrl
+    isPrivateIp,
+    isSafeExternalUrl,
+    assertSafeExternalUrlDns,
+    safeFetchExternal
 };
