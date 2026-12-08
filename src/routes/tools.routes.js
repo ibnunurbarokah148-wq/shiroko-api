@@ -253,7 +253,7 @@ const CATALOG_ENDPOINTS = [
     { tool: 'phishing', path: '/v1/tools/phishing', methods: ['GET', 'POST'], params: ['url'], desc: 'Inspect URL phishing risk and redirect hops' },
     { tool: 'harilibur', path: '/v1/tools/harilibur', methods: ['GET', 'POST'], params: ['year'], desc: 'Indonesian national holidays list' },
     { tool: 'maker.brat', path: '/v1/tools/maker/brat', methods: ['GET', 'POST'], params: ['text', 'theme=white|green|pink|black', 'format=png|webp|sticker|json'], desc: 'Self-hosted Brat typography sticker/image maker' },
-    { tool: 'maker.balogo', path: '/v1/tools/maker/balogo', methods: ['GET', 'POST'], params: ['left', 'right', 'subtitle', 'format'], desc: 'Blue Archive split title logo generator' },
+    { tool: 'maker.balogo', path: '/v1/tools/maker/balogo', methods: ['GET', 'POST'], params: ['left', 'right', 'text', 'transparent=false|true', 'x', 'y', 'format=png|webp|sticker|json'], desc: 'Authentic Blue Archive style logo generator (skewed text, halo & cross overlay)' },
     { tool: 'maker.carbon', path: '/v1/tools/maker/carbon', methods: ['GET', 'POST'], params: ['code', 'lang', 'theme=ocean|midnight|sunset', 'format'], desc: 'Carbon / CodeSnap macOS code screenshot' },
     { tool: 'maker.iqc', path: '/v1/tools/maker/iqc', methods: ['GET', 'POST'], params: ['text', 'time', 'format'], desc: 'iMessage quote card generator' },
     { tool: 'maker.qc', path: '/v1/tools/maker/qc', methods: ['GET', 'POST'], params: ['name', 'text', 'avatar_url', 'theme=dark|light', 'time', 'format'], desc: 'Quote chat bubble card (alias: /v1/tools/maker/fakechat)' },
@@ -449,10 +449,14 @@ router.all('/maker/balogo', (req, res) => runVisualTool(req, res, 'maker.balogo'
             right = parts.slice(1).join(' ') || 'Archive';
         }
     }
+    const transRaw = getParam(req, 'transparent', false);
+    const transparent = transRaw === true || String(transRaw).toLowerCase() === 'true' || String(transRaw) === '1';
     return maker.renderBlueArchiveLogo({
         left: left || 'Blue',
         right: right || 'Archive',
-        subtitle: getParam(req, 'subtitle', undefined)
+        transparent,
+        graphX: getParamAny(req, ['x', 'graph_x'], -15),
+        graphY: getParamAny(req, ['y', 'graph_y'], 0)
     });
 }));
 

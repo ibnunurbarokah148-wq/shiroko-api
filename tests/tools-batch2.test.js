@@ -246,6 +246,15 @@ test('Batch 2: Canvas Makers, Sharp Image Filters, RemoveBG (mocked) & Stalker A
         assert.equal(baLogoRes.status, 200);
         assertPngBuffer(Buffer.from(await baLogoRes.arrayBuffer()), 'balogo');
 
+        const baLogoTransRes = await fetch(`${baseUrl}/v1/tools/maker/balogo?left=Blue&right=Archive&transparent=true`, {
+            headers: authHeader
+        });
+        assert.equal(baLogoTransRes.status, 200);
+        const baTransBuf = Buffer.from(await baLogoTransRes.arrayBuffer());
+        assertPngBuffer(baTransBuf, 'balogo transparent');
+        const baTransMeta = await sharp(baTransBuf).metadata();
+        assert.equal(baTransMeta.hasAlpha, true);
+
         const carbonRes = await fetch(`${baseUrl}/v1/tools/maker/carbon`, {
             method: 'POST',
             headers: { ...authHeader, 'Content-Type': 'application/json' },

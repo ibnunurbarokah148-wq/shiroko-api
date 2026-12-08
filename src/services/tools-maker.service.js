@@ -1,7 +1,28 @@
+const path = require('path');
 const sharp = require('sharp');
-const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const { isSafeExternalUrl, safeFetchExternal } = require('./upstream.service');
 const { getConfig } = require('../config/env');
+
+const BALOGO_ASSETS_DIR = path.join(__dirname, '..', 'assets', 'balogo');
+try {
+    GlobalFonts.registerFromPath(path.join(BALOGO_ASSETS_DIR, 'BaiJamjuree-Bold.ttf'), 'BA-Logo-Sans');
+} catch {}
+
+let balogoAssetsPromise = null;
+function loadBalogoAssets() {
+    if (!balogoAssetsPromise) {
+        balogoAssetsPromise = Promise.all([
+            loadImage(path.join(BALOGO_ASSETS_DIR, 'halo.png')),
+            loadImage(path.join(BALOGO_ASSETS_DIR, 'cross.png'))
+        ]).then(([haloImg, crossImg]) => ({ haloImg, crossImg }))
+            .catch((err) => {
+                balogoAssetsPromise = null;
+                throw err;
+            });
+    }
+    return balogoAssetsPromise;
+}
 
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const PIXELCUT_MATTE_URL = 'https://api2.pixelcut.app/image/matte/v1';
@@ -256,74 +277,120 @@ async function renderBrat({ text, theme = 'white' } = {}) {
     return canvas.toBuffer('image/png');
 }
 
-async function renderBlueArchiveLogo({ left = 'Blue', right = 'Archive', subtitle = 'SHIROKO • ABYDOS ARCHIVE' } = {}) {
-    const leftClean = String(left || 'Blue').trim().slice(0, 24) || 'Blue';
-    const rightClean = String(right || 'Archive').trim().slice(0, 24) || 'Archive';
-    const subClean = String(subtitle || 'SHIROKO • ABYDOS ARCHIVE').trim().slice(0, 48);
+async function renderBlueArchiveLogo({ left = 'Blue', right = 'Archive', transparent = false, graphX = -15, graphY = 0 } = {}) {
+    const leftClean = String(left || 'Blue').trim().slice(0, 32) || 'Blue';
+    const rightClean = String(right || 'Archive').trim().slice(0, 32) || 'Archive';
+    const isTransparent = transparent === true || String(transparent).toLowerCase() === 'true' || String(transparent) === '1';
+
+    const rawOffsetX = Number(graphX);
+    const offsetX = Number.isFinite(rawOffsetX) ? Math.max(-250, Math.min(250, Math.round(rawOffsetX))) : -15;
+    const rawOffsetY = Number(graphY);
+    const offsetY = Number.isFinite(rawOffsetY) ? Math.max(-100, Math.min(100, Math.round(rawOffsetY))) : 0;
+
+    const canvasHeight = 250;
+    const canvasWidth = 900;
+    const fontSize = 84;
+    const scaleX = 1.15;
+    const textBaseLine = 0.68;
+    const horizontalTilt = -0.4;
+    const paddingX = 16;
+    const hollowPath = [
+        [284, 136],
+        [321, 153],
+        [159, 410],
+        [148, 403]
+    ];
+    const fontStr = `700 ${fontSize}px "BA-Logo-Sans", "Segoe UI", Helvetica, Arial, "Microsoft YaHei", "Noto Sans", sans-serif`;
+
+    const { haloImg, crossImg } = await loadBalogoAssets();
 
     const measureCanvas = createCanvas(10, 10);
     const mCtx = measureCanvas.getContext('2d');
-    const fontStr = 'italic 900 84px sans-serif';
     mCtx.font = fontStr;
-    const leftW = mCtx.measureText(leftClean).width;
-    const rightW = mCtx.measureText(rightClean).width;
+    const metricsL = mCtx.measureText(leftClean);
+    const metricsR = mCtx.measureText(rightClean);
 
-    const width = Math.max(540, Math.ceil(leftW + rightW + 170));
-    const height = 220;
-    const canvas = createCanvas(width, height);
+    const descentL = metricsL.fontBoundingBoxDescent ?? metricsL.actualBoundingBoxDescent ?? 20;
+    const ascentR = metricsR.fontBoundingBoxAscent ?? metricsR.actualBoundingBoxAscent ?? 72;
+
+    const textWidthL = metricsL.width * scaleX - (textBaseLine * canvasHeight + descentL) * horizontalTilt;
+    const textWidthR = metricsR.width * scaleX + (textBaseLine * canvasHeight - ascentR) * horizontalTilt;
+
+    const canvasWidthL = Math.max(canvasWidth / 2, textWidthL + paddingX);
+    const canvasWidthR = Math.max(canvasWidth / 2, textWidthR + paddingX);
+    const workWidth = Math.ceil(canvasWidthL + canvasWidthR);
+
+    const canvas = createCanvas(workWidth, canvasHeight);
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.strokeStyle = 'rgba(18, 138, 250, 0.08)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < width; x += 28) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
+    if (!isTransparent) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, workWidth, canvasHeight);
     }
 
-    const startX = (width - (leftW + rightW + 14)) / 2;
-    const baseY = 142;
-    const haloX = startX + leftW + 4;
-    const haloY = 72;
+    const baseY = canvasHeight * textBaseLine;
+    const graphPosX = canvasWidthL - canvasHeight / 2 + offsetX;
+    const graphPosY = offsetY;
 
-    ctx.save();
-    ctx.strokeStyle = '#128afa';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.ellipse(haloX, haloY, 34, 15, -0.35, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#0ea5e9';
-    ctx.translate(haloX + 6, haloY + 34);
-    ctx.rotate(0.28);
-    ctx.fillRect(-5, -62, 10, 136);
-    ctx.restore();
-
+    // 1. Left blue skewed text
     ctx.font = fontStr;
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
+    ctx.fillStyle = '#128AFA';
+    ctx.textAlign = 'end';
+    ctx.setTransform(scaleX, 0, horizontalTilt, 1, 0, 0);
+    ctx.fillText(leftClean, canvasWidthL / scaleX, baseY);
+    ctx.resetTransform();
+
+    // 2. Halo behind right text
+    ctx.drawImage(haloImg, graphPosX, graphPosY, canvasHeight, canvasHeight);
+
+    // 3. Right dark text with white stroke / transparent cutout
+    ctx.textAlign = 'start';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 12;
     ctx.strokeStyle = '#ffffff';
+    ctx.setTransform(scaleX, 0, horizontalTilt, 1, 0, 0);
+    if (isTransparent) {
+        ctx.globalCompositeOperation = 'destination-out';
+    }
+    ctx.strokeText(rightClean, canvasWidthL / scaleX, baseY);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#2B2B2B';
+    ctx.fillText(rightClean, canvasWidthL / scaleX, baseY);
+    ctx.resetTransform();
 
-    ctx.strokeText(leftClean, startX, baseY);
-    ctx.fillStyle = '#128afa';
-    ctx.fillText(leftClean, startX, baseY);
+    // 4. Hollow cutout behind cross overlay
+    ctx.beginPath();
+    ctx.moveTo(
+        graphPosX + (hollowPath[0][0] / 500) * canvasHeight,
+        graphPosY + (hollowPath[0][1] / 500) * canvasHeight
+    );
+    for (let i = 1; i < 4; i++) {
+        ctx.lineTo(
+            graphPosX + (hollowPath[i][0] / 500) * canvasHeight,
+            graphPosY + (hollowPath[i][1] / 500) * canvasHeight
+        );
+    }
+    ctx.closePath();
+    if (isTransparent) {
+        ctx.globalCompositeOperation = 'destination-out';
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
 
-    const rightX = startX + leftW + 14;
-    ctx.strokeText(rightClean, rightX, baseY);
-    ctx.fillStyle = '#24292f';
-    ctx.fillText(rightClean, rightX, baseY);
+    // 5. Cross foreground overlay
+    ctx.drawImage(crossImg, graphPosX, graphPosY, canvasHeight, canvasHeight);
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(subClean, width / 2, height - 24);
+    // 6. Tight-crop to text + halo/cross bounds
+    const minX = Math.max(0, Math.floor(Math.min(canvasWidthL - textWidthL - paddingX, graphPosX - paddingX)));
+    const maxX = Math.min(workWidth, Math.ceil(Math.max(canvasWidthL + textWidthR + paddingX, graphPosX + canvasHeight + paddingX)));
+    const cropW = Math.max(120, maxX - minX);
 
-    return canvas.toBuffer('image/png');
+    const outputCanvas = createCanvas(cropW, canvasHeight);
+    const outCtx = outputCanvas.getContext('2d');
+    outCtx.drawImage(canvas, minX, 0, cropW, canvasHeight, 0, 0, cropW, canvasHeight);
+
+    return outputCanvas.toBuffer('image/png');
 }
 
 const CARBON_THEMES = {

@@ -2004,13 +2004,15 @@
       method: 'GET',
       path: '/v1/tools/maker/balogo',
       output: 'image',
-      tag: 'PNG',
-      desc: 'Buat logo judul bergaya Blue Archive dengan split warna biru-gelap dan halo ikon.',
+      tag: 'PNG / TRANSPARENT',
+      desc: 'Buat logo judul bergaya Blue Archive otentik lengkap dengan teks miring, halo, cross, dan opsi background transparan.',
       params: [
-        { name: 'left', label: 'Teks Kiri (Biru)', type: 'text', required: true, loc: 'query', placeholder: 'Shiroko', example: 'Shiroko' },
-        { name: 'right', label: 'Teks Kanan', type: 'text', required: true, loc: 'query', placeholder: 'Gateway', example: 'Gateway' },
-        { name: 'subtitle', label: 'Subtitle Bawah', type: 'text', required: false, loc: 'query', placeholder: 'ABYDOS ACADEMY', example: 'SHIROKO ABYDOS ARCHIVE' },
-        { name: 'format', label: 'Format', type: 'select', required: false, loc: 'query', options: ['png', 'webp', 'json'], example: 'png' }
+        { name: 'left', label: 'Teks Kiri (Biru)', type: 'text', required: true, loc: 'query', placeholder: 'Blue', example: 'Shiroko' },
+        { name: 'right', label: 'Teks Kanan', type: 'text', required: true, loc: 'query', placeholder: 'Archive', example: 'Gateway' },
+        { name: 'transparent', label: 'Background Transparan', type: 'select', required: false, loc: 'query', options: ['false', 'true'], example: 'false' },
+        { name: 'x', label: 'Offset Halo X', type: 'text', required: false, loc: 'query', placeholder: '-15', example: '-15' },
+        { name: 'y', label: 'Offset Halo Y', type: 'text', required: false, loc: 'query', placeholder: '0', example: '0' },
+        { name: 'format', label: 'Format', type: 'select', required: false, loc: 'query', options: ['png', 'webp', 'sticker', 'json'], example: 'png' }
       ]
     },
     {
