@@ -2,8 +2,8 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
 const { getConfig } = require('../config/env');
-const { resolveModel } = require('./model-catalog.service');
-const { calculateRequestCost, roundIdr } = require('./pricing.service');
+const { resolveModel, getCatalogState } = require('./model-catalog.service');
+const { calculateRequestCost, hasValidModelPricing, roundIdr } = require('./pricing.service');
 const { findImageHubModel, computeImageHubPricing, generateImageHub } = require('./image-hub.service');
 const { deductBalance, logUsage } = require('../db/database');
 const { sendGatewayError, assertModelBalance } = require('../middlewares/auth.middleware');
@@ -171,12 +171,137 @@ function normalizeUsage(rawUsage, fallbackPromptChars = 0, fallbackCompletionCha
 }
 
 function estimatePromptChars(payload = {}) {
+    let total = 0;
     try {
-        if (Array.isArray(payload.messages)) return JSON.stringify(payload.messages).length;
-        if (payload.prompt) return typeof payload.prompt === 'string' ? payload.prompt.length : JSON.stringify(payload.prompt).length;
-        if (payload.input) return typeof payload.input === 'string' ? payload.input.length : JSON.stringify(payload.input).length;
+        if (Array.isArray(payload.messages)) total += JSON.stringify(payload.messages).length;
+        else if (payload.prompt) total += typeof payload.prompt === 'string' ? payload.prompt.length : JSON.stringify(payload.prompt).length;
+        else if (payload.input !== undefined && payload.input !== null) total += typeof payload.input === 'string' ? payload.input.length : JSON.stringify(payload.input).length;
+        if (payload.system) total += typeof payload.system === 'string' ? payload.system.length : JSON.stringify(payload.system).length;
+        if (payload.instructions) total += typeof payload.instructions === 'string' ? payload.instructions.length : JSON.stringify(payload.instructions).length;
+        if (payload.tools) total += JSON.stringify(payload.tools).length;
+        if (payload.functions) total += JSON.stringify(payload.functions).length;
     } catch {}
-    return 0;
+    return total;
+}
+
+function validateModelBillable(resolvedModel, requestedModel, req, config = getConfig()) {
+    if (!resolvedModel || resolvedModel.passthrough) {
+        if (config.allowPassthroughModels && req.apiKeyRecord?.unlimited) {
+            return { ok: true };
+        }
+        const stats = getCatalogState()?.stats || {};
+        if (Number(stats.unorouterCount || 0) === 0 && Number(stats.tokenmurahCount || 0) === 0) {
+            return {
+                ok: false,
+                status: 503,
+                type: 'service_unavailable',
+                code: 'catalog_unavailable',
+                message: 'Model catalog is currently unavailable. Please retry later.'
+            };
+        }
+        return {
+            ok: false,
+            status: 404,
+            type: 'invalid_request_error',
+            code: 'model_not_found',
+            message: `Model "${requestedModel}" not found in catalog.`
+        };
+    }
+
+    if (!hasValidModelPricing(resolvedModel)) {
+        return {
+            ok: false,
+            status: 503,
+            type: 'service_unavailable',
+            code: 'model_pricing_unavailable',
+            message: `Pricing for model "${resolvedModel.id || requestedModel}" is currently unavailable.`
+        };
+    }
+
+    return { ok: true };
+}
+
+function applyAndResolveOutputLimit(endpoint, basePayload, resolvedModel, req, config = getConfig()) {
+    if (endpoint === '/v1/embeddings') {
+        return { ok: true, maxOutputTokens: 0, targetField: null };
+    }
+
+    const targetField = endpoint === '/v1/responses'
+        ? 'max_output_tokens'
+        : (endpoint === '/v1/chat/completions' && basePayload.max_completion_tokens !== undefined && basePayload.max_completion_tokens !== null)
+            ? 'max_completion_tokens'
+            : 'max_tokens';
+
+    const rawCandidates = [
+        basePayload.max_tokens,
+        basePayload.max_completion_tokens,
+        basePayload.max_output_tokens
+    ];
+    const providedValues = [];
+    for (const raw of rawCandidates) {
+        if (raw === undefined || raw === null || raw === '') continue;
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num < 1) {
+            return {
+                ok: false,
+                status: 400,
+                code: 'invalid_max_tokens',
+                message: 'max_tokens must be a positive integer >= 1.'
+            };
+        }
+        providedValues.push(Math.floor(num));
+    }
+
+    const thinkingBudgetRaw = basePayload.thinking?.budget_tokens;
+    const thinkingBudget = (thinkingBudgetRaw !== undefined && thinkingBudgetRaw !== null && Number.isFinite(Number(thinkingBudgetRaw)) && Number(thinkingBudgetRaw) >= 1)
+        ? Math.floor(Number(thinkingBudgetRaw))
+        : 0;
+
+    if (providedValues.length > 0) {
+        let effective = Math.max(...providedValues, thinkingBudget);
+        if (!req.apiKeyRecord?.unlimited) {
+            const hardCap = Math.min(Math.max(4096, Number(resolvedModel?.max_completion_tokens || 65536)), 128000);
+            effective = Math.min(effective, hardCap);
+            delete basePayload.max_tokens;
+            delete basePayload.max_completion_tokens;
+            delete basePayload.max_output_tokens;
+            basePayload[targetField] = effective;
+        }
+        return { ok: true, maxOutputTokens: effective, targetField };
+    }
+
+    if (req.apiKeyRecord?.unlimited) {
+        return { ok: true, maxOutputTokens: 0, targetField };
+    }
+
+    const defaultCap = Math.min(
+        config.defaultMaxOutputTokens,
+        Math.max(64, Number(resolvedModel?.max_completion_tokens || config.defaultMaxOutputTokens))
+    );
+    const effectiveDefault = Math.max(defaultCap, thinkingBudget);
+    basePayload[targetField] = effectiveDefault;
+    return { ok: true, maxOutputTokens: effectiveDefault, targetField };
+}
+
+function estimateWorstCaseCostIdr({ resolvedModel, providerUsed, promptChars = 0, maxOutputTokens = 0, count = 1, config = getConfig() }) {
+    if (!resolvedModel?.pricing || resolvedModel.pricing.isFree) return 0;
+    const promptTokens = promptChars > 0 ? Math.ceil(promptChars / 3) : 0;
+    const completionTokens = Math.max(0, Number(maxOutputTokens || 0)) * Math.max(1, Number(count || 1));
+    return Number(
+        calculateRequestCost({
+            modelEntry: resolvedModel,
+            providerUsed,
+            usage: {
+                prompt_tokens: promptTokens,
+                completion_tokens: completionTokens,
+                cached_tokens: 0,
+                cache_write_tokens: 0,
+                total_tokens: promptTokens + completionTokens
+            },
+            count,
+            config
+        }).billedCostIdr || 0
+    );
 }
 
 function getRequestId(req) {
@@ -376,7 +501,13 @@ async function proxyOpenAIEndpoint({
         return;
     }
 
-    const attempts = buildCombinedAttempts(modelNames, req, config);
+    const billableCheck = validateModelBillable(primaryResolved, modelNames[0], req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config)
+        .filter(a => validateModelBillable(a.resolvedModel, a.requestedModel, req, config).ok);
     if (!attempts.length) {
         return sendGatewayError(req, res, 503, {
             message: `No upstream provider configured or mapped for model "${modelNames[0]}".`,
@@ -400,29 +531,39 @@ async function proxyOpenAIEndpoint({
         basePayload.stream_options = { ...(basePayload.stream_options || {}), include_usage: true };
     }
 
-    const estPromptCost = !primaryResolved?.pricing?.isFree
-        ? Number(
-            calculateRequestCost({
-                modelEntry: primaryResolved,
-                providerUsed: attempts[0]?.provider,
-                usage: normalizeUsage(null, promptChars, 0),
-                count: Number(basePayload.n || 1),
-                config
-            }).billedCostIdr || 0
-        )
-        : 0;
+    const limitRes = applyAndResolveOutputLimit(endpoint, basePayload, primaryResolved, req, config);
+    if (!limitRes.ok) {
+        return sendGatewayError(req, res, limitRes.status, {
+            message: limitRes.message,
+            type: 'invalid_request_error',
+            code: limitRes.code
+        });
+    }
+
+    const estWorstCaseCost = estimateWorstCaseCostIdr({
+        resolvedModel: primaryResolved,
+        providerUsed: attempts[0]?.provider,
+        promptChars,
+        maxOutputTokens: limitRes.maxOutputTokens,
+        count: Number(basePayload.n || 1),
+        config
+    });
     const budgetSlot = acquireBudgetSlot(req.apiKeyRecord, {
-        estimatedCostIdr: estPromptCost,
+        estimatedCostIdr: estWorstCaseCost,
         maxConcurrent: 6,
         requirePositive: !primaryResolved?.pricing?.isFree
     });
     if (!budgetSlot.ok) {
+        const msg = budgetSlot.status === 402 && limitRes.maxOutputTokens > 0
+            ? `${budgetSlot.message} Reduce max_tokens or top up your account.`
+            : budgetSlot.message;
         return sendGatewayError(req, res, budgetSlot.status, {
-            message: budgetSlot.message,
+            message: msg,
             type: budgetSlot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
             code: budgetSlot.code
         });
     }
+    let reservedCostIdr = estWorstCaseCost;
 
     try {
     for (let i = 0; i < attempts.length; i++) {
@@ -430,18 +571,36 @@ async function proxyOpenAIEndpoint({
         lastAttempt = attempt;
         const resolvedModel = attempt.resolvedModel;
 
+        const attemptEstCost = estimateWorstCaseCostIdr({
+            resolvedModel,
+            providerUsed: attempt.provider,
+            promptChars,
+            maxOutputTokens: limitRes.maxOutputTokens,
+            count: Number(basePayload.n || 1),
+            config
+        });
         const afford = canAffordModel(req.apiKeyRecord, resolvedModel, {
             count: Number(basePayload.n || 1),
-            alreadyReservedIdr: estPromptCost
+            minEstimatedIdr: attemptEstCost,
+            alreadyReservedIdr: reservedCostIdr
         });
         if (!afford.ok) {
             balanceBlocked = afford;
             continue;
         }
+        if (attemptEstCost > reservedCostIdr) {
+            const exp = budgetSlot.expand(attemptEstCost);
+            if (!exp.ok) {
+                balanceBlocked = exp;
+                continue;
+            }
+            reservedCostIdr = attemptEstCost;
+        }
 
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         if (!keys.length) continue;
+        balanceBlocked = null;
 
         const triedKeys = new Set();
         const maxKeyTries = keys.length;
@@ -690,7 +849,7 @@ async function proxyOpenAIEndpoint({
         }
     }
 
-    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'All upstream providers failed.') {
+    if (balanceBlocked) {
         return sendGatewayError(req, res, balanceBlocked.status, {
             message: balanceBlocked.message,
             type: 'insufficient_quota',
@@ -807,6 +966,10 @@ async function proxyAnthropicCountTokens(req, res) {
     }
 
     const resolvedModel = resolveModel(requestedModel);
+    const billableCheck = validateModelBillable(resolvedModel, requestedModel, req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
     const attempts = buildProviderAttemptOrder(resolvedModel, req.headers['x-shiroko-route'] || req.headers['x-shiroko-provider'], config);
 
     for (const attempt of attempts) {
@@ -1331,7 +1494,13 @@ async function proxyImagesGenerations(req, res) {
         }
     }
 
-    const attempts = buildCombinedAttempts(modelNames, req, config);
+    const billableCheck = validateModelBillable(primaryResolved, requestedModel, req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config)
+        .filter(a => validateModelBillable(a.resolvedModel, a.requestedModel, req, config).ok);
     if (!attempts.length) {
         return sendGatewayError(req, res, 503, {
             message: `No provider configured for image model "${requestedModel}".`,
@@ -1342,9 +1511,12 @@ async function proxyImagesGenerations(req, res) {
 
     const maxImageN = req.apiKeyRecord?.unlimited ? 10 : 4;
     const requestedN = Math.min(maxImageN, Math.max(1, Math.floor(Number(req.body?.n || 1)) || 1));
-    const estImageCost = !primaryResolved?.pricing?.isFree
-        ? Number(primaryResolved?.pricing?.perRequestIdr || 0) * requestedN
-        : 0;
+    const estImageCost = estimateWorstCaseCostIdr({
+        resolvedModel: primaryResolved,
+        providerUsed: attempts[0]?.provider,
+        count: requestedN,
+        config
+    });
     const imgSlot = acquireBudgetSlot(req.apiKeyRecord, {
         estimatedCostIdr: estImageCost,
         maxConcurrent: 4,
@@ -1357,6 +1529,7 @@ async function proxyImagesGenerations(req, res) {
             code: imgSlot.code
         });
     }
+    let reservedImgCost = estImageCost;
 
     let lastStatus = 502;
     let lastErrorMessage = 'Image generation failed';
@@ -1367,17 +1540,33 @@ async function proxyImagesGenerations(req, res) {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const attemptEstCost = estimateWorstCaseCostIdr({
+            resolvedModel: attempt.resolvedModel,
+            providerUsed: attempt.provider,
+            count: requestedN,
+            config
+        });
         const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
             count: requestedN,
-            alreadyReservedIdr: estImageCost
+            minEstimatedIdr: attemptEstCost,
+            alreadyReservedIdr: reservedImgCost
         });
         if (!afford.ok) {
             balanceBlocked = afford;
             continue;
         }
+        if (attemptEstCost > reservedImgCost) {
+            const exp = imgSlot.expand(attemptEstCost);
+            if (!exp.ok) {
+                balanceBlocked = exp;
+                continue;
+            }
+            reservedImgCost = attemptEstCost;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         if (!keys.length) continue;
+        balanceBlocked = null;
 
         const triedKeys = new Set();
         for (let kTry = 0; kTry < keys.length; kTry++) {
@@ -1433,7 +1622,7 @@ async function proxyImagesGenerations(req, res) {
         }
     }
 
-    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Image generation failed') {
+    if (balanceBlocked) {
         return sendGatewayError(req, res, balanceBlocked.status, {
             message: balanceBlocked.message,
             type: 'insufficient_quota',
@@ -1487,7 +1676,13 @@ async function proxyImagesEdits(req, res) {
         return;
     }
 
-    const attempts = buildCombinedAttempts(modelNames, req, config);
+    const billableCheck = validateModelBillable(primaryResolved, requestedModel, req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config)
+        .filter(a => validateModelBillable(a.resolvedModel, a.requestedModel, req, config).ok);
     if (!attempts.length) {
         return sendGatewayError(req, res, 503, {
             message: `No provider configured for image edit model "${requestedModel}".`,
@@ -1498,9 +1693,12 @@ async function proxyImagesEdits(req, res) {
 
     const maxImageN = req.apiKeyRecord?.unlimited ? 10 : 4;
     const requestedN = Math.min(maxImageN, Math.max(1, Math.floor(Number(req.body?.n || 1)) || 1));
-    const estEditCost = !primaryResolved?.pricing?.isFree
-        ? Number(primaryResolved?.pricing?.perRequestIdr || 0) * requestedN
-        : 0;
+    const estEditCost = estimateWorstCaseCostIdr({
+        resolvedModel: primaryResolved,
+        providerUsed: attempts[0]?.provider,
+        count: requestedN,
+        config
+    });
     const editSlot = acquireBudgetSlot(req.apiKeyRecord, {
         estimatedCostIdr: estEditCost,
         maxConcurrent: 4,
@@ -1513,6 +1711,7 @@ async function proxyImagesEdits(req, res) {
             code: editSlot.code
         });
     }
+    let reservedEditCost = estEditCost;
 
     let lastStatus = 502;
     let lastErrorMessage = 'Image edit failed';
@@ -1523,17 +1722,33 @@ async function proxyImagesEdits(req, res) {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
+        const attemptEstCost = estimateWorstCaseCostIdr({
+            resolvedModel: attempt.resolvedModel,
+            providerUsed: attempt.provider,
+            count: requestedN,
+            config
+        });
         const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
             count: requestedN,
-            alreadyReservedIdr: estEditCost
+            minEstimatedIdr: attemptEstCost,
+            alreadyReservedIdr: reservedEditCost
         });
         if (!afford.ok) {
             balanceBlocked = afford;
             continue;
         }
+        if (attemptEstCost > reservedEditCost) {
+            const exp = editSlot.expand(attemptEstCost);
+            if (!exp.ok) {
+                balanceBlocked = exp;
+                continue;
+            }
+            reservedEditCost = attemptEstCost;
+        }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         if (!keys.length) continue;
+        balanceBlocked = null;
 
         const triedKeys = new Set();
         for (let kTry = 0; kTry < keys.length; kTry++) {
@@ -1587,7 +1802,7 @@ async function proxyImagesEdits(req, res) {
         }
     }
 
-    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Image edit failed') {
+    if (balanceBlocked) {
         return sendGatewayError(req, res, balanceBlocked.status, {
             message: balanceBlocked.message,
             type: 'insufficient_quota',
@@ -1639,7 +1854,13 @@ async function proxyAudioSpeech(req, res) {
     const primaryResolved = resolveModel(requestedModel);
     if (!assertModelBalance(req, res, primaryResolved)) return;
 
-    const attempts = buildCombinedAttempts(modelNames, req, config);
+    const billableCheck = validateModelBillable(primaryResolved, requestedModel, req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config)
+        .filter(a => validateModelBillable(a.resolvedModel, a.requestedModel, req, config).ok);
     if (!attempts.length) {
         return sendGatewayError(req, res, 503, {
             message: `No provider configured for audio model "${requestedModel}".`,
@@ -1648,8 +1869,16 @@ async function proxyAudioSpeech(req, res) {
         });
     }
 
+    const estSpeechCost = estimateWorstCaseCostIdr({
+        resolvedModel: primaryResolved,
+        providerUsed: attempts[0]?.provider,
+        promptChars: input.length,
+        maxOutputTokens: 0,
+        count: 1,
+        config
+    });
     const speechSlot = acquireBudgetSlot(req.apiKeyRecord, {
-        estimatedCostIdr: 0,
+        estimatedCostIdr: estSpeechCost,
         maxConcurrent: 4,
         requirePositive: !primaryResolved?.pricing?.isFree
     });
@@ -1660,6 +1889,7 @@ async function proxyAudioSpeech(req, res) {
             code: speechSlot.code
         });
     }
+    let reservedSpeechCost = estSpeechCost;
 
     let lastStatus = 502;
     let lastErrorMessage = 'Audio synthesis failed';
@@ -1670,15 +1900,35 @@ async function proxyAudioSpeech(req, res) {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
-        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel);
+        const attemptEstCost = estimateWorstCaseCostIdr({
+            resolvedModel: attempt.resolvedModel,
+            providerUsed: attempt.provider,
+            promptChars: input.length,
+            maxOutputTokens: 0,
+            count: 1,
+            config
+        });
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
+            minEstimatedIdr: attemptEstCost,
+            alreadyReservedIdr: reservedSpeechCost
+        });
         if (!afford.ok) {
             balanceBlocked = afford;
             continue;
+        }
+        if (attemptEstCost > reservedSpeechCost) {
+            const exp = speechSlot.expand(attemptEstCost);
+            if (!exp.ok) {
+                balanceBlocked = exp;
+                continue;
+            }
+            reservedSpeechCost = attemptEstCost;
         }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         const apiKey = pickProviderKey(poolName, keys);
         if (!apiKey) continue;
+        balanceBlocked = null;
 
         try {
             const payload = { ...stripGatewayFields(req.body), model: attempt.upstreamModelId };
@@ -1727,7 +1977,7 @@ async function proxyAudioSpeech(req, res) {
         }
     }
 
-    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Audio synthesis failed') {
+    if (balanceBlocked) {
         return sendGatewayError(req, res, balanceBlocked.status, {
             message: balanceBlocked.message,
             type: 'insufficient_quota',
@@ -1779,7 +2029,13 @@ async function proxyAudioTranscriptions(req, res) {
     const primaryResolved = resolveModel(requestedModel);
     if (!assertModelBalance(req, res, primaryResolved)) return;
 
-    const attempts = buildCombinedAttempts(modelNames, req, config);
+    const billableCheck = validateModelBillable(primaryResolved, requestedModel, req, config);
+    if (!billableCheck.ok) {
+        return sendGatewayError(req, res, billableCheck.status, billableCheck);
+    }
+
+    const attempts = buildCombinedAttempts(modelNames, req, config)
+        .filter(a => validateModelBillable(a.resolvedModel, a.requestedModel, req, config).ok);
     if (!attempts.length) {
         return sendGatewayError(req, res, 503, {
             message: `No provider configured for transcription model "${requestedModel}".`,
@@ -1788,8 +2044,17 @@ async function proxyAudioTranscriptions(req, res) {
         });
     }
 
+    const estSttChars = Math.max(100, Math.ceil(file.buffer.length / 64));
+    const estSttCost = estimateWorstCaseCostIdr({
+        resolvedModel: primaryResolved,
+        providerUsed: attempts[0]?.provider,
+        promptChars: estSttChars,
+        maxOutputTokens: 0,
+        count: 1,
+        config
+    });
     const sttSlot = acquireBudgetSlot(req.apiKeyRecord, {
-        estimatedCostIdr: 0,
+        estimatedCostIdr: estSttCost,
         maxConcurrent: 4,
         requirePositive: !primaryResolved?.pricing?.isFree
     });
@@ -1800,6 +2065,7 @@ async function proxyAudioTranscriptions(req, res) {
             code: sttSlot.code
         });
     }
+    let reservedSttCost = estSttCost;
 
     let lastStatus = 502;
     let lastErrorMessage = 'Audio transcription failed';
@@ -1810,15 +2076,35 @@ async function proxyAudioTranscriptions(req, res) {
     for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i];
         lastAttempt = attempt;
-        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel);
+        const attemptEstCost = estimateWorstCaseCostIdr({
+            resolvedModel: attempt.resolvedModel,
+            providerUsed: attempt.provider,
+            promptChars: estSttChars,
+            maxOutputTokens: 0,
+            count: 1,
+            config
+        });
+        const afford = canAffordModel(req.apiKeyRecord, attempt.resolvedModel, {
+            minEstimatedIdr: attemptEstCost,
+            alreadyReservedIdr: reservedSttCost
+        });
         if (!afford.ok) {
             balanceBlocked = afford;
             continue;
+        }
+        if (attemptEstCost > reservedSttCost) {
+            const exp = sttSlot.expand(attemptEstCost);
+            if (!exp.ok) {
+                balanceBlocked = exp;
+                continue;
+            }
+            reservedSttCost = attemptEstCost;
         }
         const fallbackUsed = i > 0;
         const { poolName, keys } = getKeysForAttempt(attempt, config);
         const apiKey = pickProviderKey(poolName, keys);
         if (!apiKey) continue;
+        balanceBlocked = null;
 
         try {
             const form = new FormData();
@@ -1878,7 +2164,7 @@ async function proxyAudioTranscriptions(req, res) {
         }
     }
 
-    if (balanceBlocked && lastStatus === 502 && lastErrorMessage === 'Audio transcription failed') {
+    if (balanceBlocked) {
         return sendGatewayError(req, res, balanceBlocked.status, {
             message: balanceBlocked.message,
             type: 'insufficient_quota',

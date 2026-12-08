@@ -13,6 +13,7 @@ const maker = require('../services/tools-maker.service');
 const stalker = require('../services/tools-stalker.service');
 const anime = require('../services/tools-anime.service');
 const extra = require('../services/tools-extra.service');
+const batch4 = require('../services/tools-batch4.service');
 
 const router = express.Router();
 
@@ -232,7 +233,7 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
 }
 
 const CATALOG_ENDPOINTS = [
-    { tool: 'dl', path: '/v1/tools/dl', methods: ['GET', 'POST'], params: ['url', 'platform'], desc: 'Auto downloader (TikTok, IG, YT, X, FB, Pinterest, Spotify, MediaFire, CapCut)' },
+    { tool: 'dl', path: '/v1/tools/dl', methods: ['GET', 'POST'], params: ['url', 'platform'], desc: 'Auto downloader (TikTok, IG, YT, X, FB, Pinterest, Spotify, MediaFire, CapCut, GitHub, GDrive)' },
     { tool: 'dl.platform', path: '/v1/tools/dl/:platform', methods: ['GET', 'POST'], params: ['url'], desc: 'Platform-specific media downloader' },
     { tool: 'pinterest.search', path: '/v1/tools/pinterest/search', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Search Pinterest images' },
     { tool: 'qr', path: '/v1/tools/qr', methods: ['GET', 'POST'], params: ['text', 'format=json|png'], desc: 'Generate QR code PNG or base64 data URL' },
@@ -266,13 +267,13 @@ const CATALOG_ENDPOINTS = [
     { tool: 'maker.effect', path: '/v1/tools/maker/effect', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'effect=wanted|wasted|triggered', 'format'], desc: 'Apply wanted/wasted/triggered overlay effect' },
     { tool: 'image.filter', path: '/v1/tools/image/filter', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'effect=blur|grayscale|invert|sepia|pixelate|circle|resize|sticker', 'sigma', 'width', 'height', 'format'], desc: 'Serverless Sharp image filters & sticker converter' },
     { tool: 'removebg', path: '/v1/tools/removebg', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'format=png|webp|sticker|json'], desc: 'AI background removal returning transparent PNG' },
-    { tool: 'stalk.platform', path: '/v1/tools/stalk/:platform', methods: ['GET', 'POST'], params: ['q', 'username', 'uid', 'id', 'zone', 'host', 'pkg'], desc: 'Profile/game lookup (github, npm, roblox, genshin, hsr, steam, mlbb, ff, minecraft, instagram, tiktok)' },
+    { tool: 'stalk.platform', path: '/v1/tools/stalk/:platform', methods: ['GET', 'POST'], params: ['q', 'username', 'uid', 'id', 'zone', 'host', 'pkg'], desc: 'Profile/game lookup (github, npm, roblox, genshin, hsr, steam, mlbb, ff, minecraft, instagram, tiktok, chess)' },
     { tool: 'anime.search', path: '/v1/tools/anime/search', methods: ['GET', 'POST'], params: ['q'], desc: 'Search anime metadata via AniList' },
     { tool: 'anime.schedule', path: '/v1/tools/anime/schedule', methods: ['GET', 'POST'], params: ['day'], desc: 'Weekly anime airing schedule (WIB)' },
     { tool: 'anime.season', path: '/v1/tools/anime/season', methods: ['GET', 'POST'], params: ['limit'], desc: 'Popular anime in current season' },
     { tool: 'anime.top', path: '/v1/tools/anime/top', methods: ['GET', 'POST'], params: ['limit'], desc: 'Highest rated anime list' },
     { tool: 'anime.manga', path: '/v1/tools/anime/manga', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Search manga via MangaDex' },
-    { tool: 'anime.waifu', path: '/v1/tools/anime/waifu', methods: ['GET', 'POST'], params: ['category'], desc: 'Random SFW anime character art' },
+    { tool: 'anime.waifu', path: '/v1/tools/anime/waifu', methods: ['GET', 'POST'], params: ['q', 'category', 'limit', 'format=json|image'], desc: 'Random SFW anime artwork via Pixiv (supports character/tag search) with automatic fallback' },
     { tool: 'anime.trace', path: '/v1/tools/anime/trace', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64'], desc: 'Reverse-search anime scene and episode via Trace.moe' },
     { tool: 'net.dns', path: '/v1/tools/net/dns', methods: ['GET', 'POST'], params: ['domain', 'type=A|AAAA|MX|TXT|CNAME|NS|SOA'], desc: 'DNS lookup via Cloudflare DoH' },
     { tool: 'net.ip', path: '/v1/tools/net/ip', methods: ['GET', 'POST'], params: ['ip'], desc: 'Public IP geolocation & ASN lookup' },
@@ -282,7 +283,30 @@ const CATALOG_ENDPOINTS = [
     { tool: 'dev.keygen', path: '/v1/tools/dev/keygen', methods: ['GET', 'POST'], params: ['type=password|uuid|hex|base64url', 'length'], desc: 'Generate secure random password, UUID, or token' },
     { tool: 'quran', path: '/v1/tools/quran', methods: ['GET', 'POST'], params: ['surah', 'ayat', 'limit'], desc: 'Al-Quran surah & verse lookup with Indonesian translation & audio' },
     { tool: 'tts', path: '/v1/tools/tts', methods: ['GET', 'POST'], params: ['text', 'lang=id', 'slow=false', 'format=mp3|json'], desc: 'Free multi-language text-to-speech MP3' },
-    { tool: 'qr.scan', path: '/v1/tools/qr/scan', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64'], desc: 'Decode QR code from PNG, JPEG, or WebP image' }
+    { tool: 'qr.scan', path: '/v1/tools/qr/scan', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64'], desc: 'Decode QR code from PNG, JPEG, or WebP image' },
+    // Batch 4: Local Utility, Image, Makers & Direct Free Scrapers
+    { tool: 'qris', path: '/v1/tools/qris', methods: ['GET', 'POST'], params: ['qris', 'amount', 'format=json|png'], desc: 'Convert static QRIS payload to dynamic QRIS with locked amount' },
+    { tool: 'cekplat', path: '/v1/tools/cekplat', methods: ['GET', 'POST'], params: ['plate'], desc: 'Indonesian license plate & Korlantas region lookup (offline)' },
+    { tool: 'mlbb.wr', path: '/v1/tools/mlbb/wr', methods: ['GET', 'POST'], params: ['matches', 'winrate', 'target'], desc: 'Calculate consecutive MLBB wins needed for target winrate' },
+    { tool: 'net.email', path: '/v1/tools/net/email', methods: ['GET', 'POST'], params: ['email'], desc: 'Validate email syntax, disposable domain, and DNS MX records' },
+    { tool: 'net.security', path: '/v1/tools/net/security', methods: ['GET', 'POST'], params: ['url'], desc: 'Audit website HTTP security headers and TLS certificate' },
+    { tool: 'image.exif', path: '/v1/tools/image/exif', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'strip=false|true', 'format=png|jpeg|webp|json'], desc: 'Inspect image metadata or strip EXIF privacy tags locally' },
+    { tool: 'image.convert', path: '/v1/tools/image/convert', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'to=webp|jpeg|png|avif', 'quality', 'width', 'height', 'format=binary|json'], desc: 'Convert and compress images locally via Sharp' },
+    { tool: 'image.ascii', path: '/v1/tools/image/ascii', methods: ['GET', 'POST'], params: ['image', 'image_url', 'image_base64', 'width', 'invert=false|true'], desc: 'Convert image into ASCII art locally' },
+    { tool: 'dev.format', path: '/v1/tools/dev/format', methods: ['GET', 'POST'], params: ['code', 'mode=json_pretty|json_minify|cjs2esm|esm2cjs'], desc: 'Format/minify JSON or convert CommonJS <-> ESM locally' },
+    { tool: 'maker.qrisimg', path: '/v1/tools/maker/qrisimg', methods: ['GET', 'POST'], params: ['qris', 'amount', 'merchant', 'subtitle', 'format'], desc: 'Generate printable QRIS merchant standee card' },
+    { tool: 'maker.emojimix', path: '/v1/tools/maker/emojimix', methods: ['GET', 'POST'], params: ['emoji1', 'emoji2', 'text', 'format'], desc: 'Combine two emojis using Google Emoji Kitchen' },
+    { tool: 'maker.nulis', path: '/v1/tools/maker/nulis', methods: ['GET', 'POST'], params: ['text', 'title', 'date', 'format'], desc: 'Render handwritten-style text on lined notebook paper' },
+    { tool: 'maker.textlogo', path: '/v1/tools/maker/textlogo', methods: ['GET', 'POST'], params: ['text', 'subtitle', 'style=neon|gold|metal|3d|flaming', 'format'], desc: 'Render 3D/gold/neon/metal/flaming text logo banner locally' },
+    { tool: 'maker.nokia', path: '/v1/tools/maker/nokia', methods: ['GET', 'POST'], params: ['text', 'sender', 'format'], desc: 'Retro Nokia LCD SMS screen meme generator' },
+    { tool: 'maker.board', path: '/v1/tools/maker/board', methods: ['GET', 'POST'], params: ['text', 'title', 'style=whiteboard|chalkboard|presentation', 'format'], desc: 'Whiteboard / chalkboard / slide presentation meme card' },
+    { tool: 'maker.fakengl', path: '/v1/tools/maker/fakengl', methods: ['GET', 'POST'], params: ['text', 'header', 'theme=pink|sunset|ocean|dark', 'format'], desc: 'Fake NGL anonymous message card' },
+    { tool: 'maker.iqcpink', path: '/v1/tools/maker/iqcpink', methods: ['GET', 'POST'], params: ['text', 'time', 'battery', 'format'], desc: 'Pink aesthetic iOS quote card' },
+    { tool: 'maker.gamecard', path: '/v1/tools/maker/gamecard', methods: ['GET', 'POST'], params: ['name', 'game=mlbb|ff|valorant|genshin', 'rank', 'level', 'guild', 'winrate', 'avatar', 'avatar_url', 'format'], desc: 'Stylized esports player profile banner' },
+    { tool: 'news.portal', path: '/v1/tools/news/:portal', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Indonesian news RSS aggregator (cnn, antara, cnbc, tempo, bbc, republika, sindonews)' },
+    { tool: 'anime.bluearchive', path: '/v1/tools/anime/bluearchive', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Blue Archive student database lookup' },
+    { tool: 'anime.komiku', path: '/v1/tools/anime/komiku', methods: ['GET', 'POST'], params: ['q', 'url', 'limit'], desc: 'Search or fetch manga details from Komiku Indonesia' },
+    { tool: 'search.myinstants', path: '/v1/tools/search/myinstants', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Search sound effects & MP3 links from MyInstants' }
 ];
 
 router.get('/', (_req, res) => {
@@ -655,9 +679,31 @@ router.all('/anime/manga', (req, res) => runTool(req, res, 'anime.manga', () => 
     return anime.searchManga(getParamAny(req, ['q', 'query', 'title']), getParam(req, 'limit', 8));
 }));
 
-router.all('/anime/waifu', (req, res) => runTool(req, res, 'anime.waifu', () => {
-    return anime.getRandomWaifu(getParamAny(req, ['category', 'type'], 'waifu'));
-}));
+router.all('/anime/waifu', (req, res) => {
+    const format = String(getParam(req, 'format', 'json')).toLowerCase();
+    const isImage = format === 'image';
+    return runTool(
+        req,
+        res,
+        'anime.waifu',
+        () => anime.getRandomWaifu({
+            category: getParamAny(req, ['category', 'type'], 'waifu'),
+            q: getParamAny(req, ['q', 'tag', 'query'], ''),
+            limit: getParam(req, 'limit', 1),
+            includeBuffer: isImage
+        }),
+        isImage
+            ? {
+                binaryHandler: (result) => {
+                    res.setHeader('Content-Type', result.mime || 'image/jpeg');
+                    if (result.id) res.setHeader('X-Pixiv-Id', String(result.id));
+                    if (result.source) res.setHeader('X-Pixiv-Source', String(result.source));
+                    return res.status(200).send(result.buffer);
+                }
+            }
+            : undefined
+    );
+});
 
 router.all('/anime/trace', optionalMediaUpload, (req, res) => runTool(req, res, 'anime.trace', async () => {
     const fileBuf = getUploadedFileBuffer(req, 'image');
@@ -758,6 +804,299 @@ router.all('/qr/scan', optionalMediaUpload, (req, res) => runTool(req, res, 'qr.
         required: true
     });
     return extra.scanQrCode(imageBuffer);
+}));
+
+/* ==================== BATCH 4: LOCAL TOOLS, MAKERS & DIRECT SCRAPERS ==================== */
+router.all('/qris', (req, res) => {
+    const format = String(getParam(req, 'format', 'json')).toLowerCase();
+    return runTool(
+        req,
+        res,
+        'qris',
+        () => batch4.generateDynamicQrisTool({
+            qris: getParamAny(req, ['qris', 'payload', 'code']),
+            amount: getParamAny(req, ['amount', 'nominal']),
+            format
+        }),
+        format === 'png'
+            ? {
+                binaryHandler: (result) => {
+                    res.setHeader('Content-Type', result.mime || 'image/png');
+                    return res.status(200).send(result.buffer);
+                }
+            }
+            : undefined
+    );
+});
+
+router.all('/cekplat', (req, res) => runTool(req, res, 'cekplat', () => {
+    return batch4.lookupPlateIndonesia(getParamAny(req, ['plate', 'plat', 'q']));
+}));
+
+router.all('/mlbb/wr', (req, res) => runTool(req, res, 'mlbb.wr', () => {
+    return batch4.calculateMlbbWinrate({
+        matches: getParamAny(req, ['matches', 'match', 'total']),
+        winrate: getParamAny(req, ['winrate', 'wr']),
+        target: getParamAny(req, ['target', 'target_wr'])
+    });
+}));
+
+router.all('/net/email', (req, res) => runTool(req, res, 'net.email', () => {
+    return batch4.validateEmailAddress(getParamAny(req, ['email', 'q']));
+}));
+
+router.all('/net/security', (req, res) => runTool(req, res, 'net.security', () => {
+    return batch4.inspectSecurityHeaders(getParamAny(req, ['url', 'domain', 'q']));
+}));
+
+router.all('/image/exif', optionalMediaUpload, (req, res) => {
+    const stripRaw = getParam(req, 'strip', false);
+    const strip = stripRaw === true || String(stripRaw).toLowerCase() === 'true' || String(stripRaw) === '1';
+    const format = String(getParam(req, 'format', strip ? 'png' : 'json')).toLowerCase();
+    const isBinary = strip && format !== 'json';
+
+    return runTool(
+        req,
+        res,
+        'image.exif',
+        async () => {
+            const imageBuffer = await maker.resolveImageBuffer({
+                fileBuffer: getUploadedFileBuffer(req, 'image'),
+                imageBase64: getParam(req, 'image_base64'),
+                imageUrl: getParamAny(req, ['image_url', 'url']),
+                required: true
+            });
+            const result = await batch4.inspectOrStripExif({ imageBuffer, strip, format });
+            if (strip && format === 'json') {
+                return {
+                    mime: result.mime,
+                    width: result.width,
+                    height: result.height,
+                    original_bytes: result.original_bytes,
+                    output_bytes: result.output_bytes,
+                    exif_stripped: true,
+                    data_url: `data:${result.mime};base64,${result.buffer.toString('base64')}`
+                };
+            }
+            return result;
+        },
+        isBinary
+            ? {
+                binaryHandler: (result) => {
+                    res.setHeader('Content-Type', result.mime || 'image/png');
+                    if (result.width) res.setHeader('X-Image-Width', String(result.width));
+                    if (result.height) res.setHeader('X-Image-Height', String(result.height));
+                    return res.status(200).send(result.buffer);
+                }
+            }
+            : undefined
+    );
+});
+
+router.all('/image/convert', optionalMediaUpload, (req, res) => {
+    const format = String(getParam(req, 'format', 'binary')).toLowerCase();
+    const isJson = format === 'json';
+    return runTool(
+        req,
+        res,
+        'image.convert',
+        async () => {
+            const imageBuffer = await maker.resolveImageBuffer({
+                fileBuffer: getUploadedFileBuffer(req, 'image'),
+                imageBase64: getParam(req, 'image_base64'),
+                imageUrl: getParamAny(req, ['image_url', 'url']),
+                required: true
+            });
+            const out = await batch4.convertImage({
+                imageBuffer,
+                to: getParamAny(req, ['to', 'target'], 'webp'),
+                quality: getParam(req, 'quality', 82),
+                width: getParam(req, 'width', null),
+                height: getParam(req, 'height', null)
+            });
+            if (isJson) {
+                return {
+                    mime: out.mime,
+                    width: out.width,
+                    height: out.height,
+                    original_bytes: out.original_bytes,
+                    output_bytes: out.output_bytes,
+                    saved_percent: out.saved_percent,
+                    data_url: `data:${out.mime};base64,${out.buffer.toString('base64')}`
+                };
+            }
+            return out;
+        },
+        isJson
+            ? undefined
+            : {
+                binaryHandler: (result) => {
+                    res.setHeader('Content-Type', result.mime || 'image/webp');
+                    if (result.width) res.setHeader('X-Image-Width', String(result.width));
+                    if (result.height) res.setHeader('X-Image-Height', String(result.height));
+                    return res.status(200).send(result.buffer);
+                }
+            }
+    );
+});
+
+router.all('/image/ascii', optionalMediaUpload, (req, res) => runTool(req, res, 'image.ascii', async () => {
+    const imageBuffer = await maker.resolveImageBuffer({
+        fileBuffer: getUploadedFileBuffer(req, 'image'),
+        imageBase64: getParam(req, 'image_base64'),
+        imageUrl: getParamAny(req, ['image_url', 'url']),
+        required: true
+    });
+    const invRaw = getParam(req, 'invert', false);
+    const invert = invRaw === true || String(invRaw).toLowerCase() === 'true' || String(invRaw) === '1';
+    return batch4.imageToAscii({
+        imageBuffer,
+        width: getParam(req, 'width', 64),
+        invert
+    });
+}));
+
+router.all('/dev/format', (req, res) => runTool(req, res, 'dev.format', () => {
+    return batch4.formatOrConvertCode({
+        code: getParamAny(req, ['code', 'text', 'q']),
+        mode: getParam(req, 'mode', 'json_pretty')
+    });
+}));
+
+router.all('/maker/qrisimg', (req, res) => runVisualTool(req, res, 'maker.qrisimg', () => {
+    return batch4.renderQrisStandee({
+        qris: getParamAny(req, ['qris', 'payload', 'code']),
+        amount: getParamAny(req, ['amount', 'nominal'], null),
+        merchant: getParamAny(req, ['merchant', 'name'], ''),
+        subtitle: getParam(req, 'subtitle', 'Scan untuk pembayaran QRIS')
+    });
+}));
+
+router.all('/maker/emojimix', (req, res) => runVisualTool(req, res, 'maker.emojimix', () => {
+    return batch4.renderEmojiMix({
+        emoji1: getParam(req, 'emoji1', ''),
+        emoji2: getParam(req, 'emoji2', ''),
+        text: getParamAny(req, ['text', 'q'], '')
+    });
+}));
+
+router.all('/maker/nulis', (req, res) => runVisualTool(req, res, 'maker.nulis', () => {
+    return batch4.renderNulisBook({
+        text: getParamAny(req, ['text', 'q']),
+        title: getParam(req, 'title', ''),
+        date: getParam(req, 'date', '')
+    });
+}));
+
+router.all('/maker/textlogo', (req, res) => runVisualTool(req, res, 'maker.textlogo', () => {
+    return batch4.renderTextLogo({
+        text: getParamAny(req, ['text', 'q']),
+        subtitle: getParam(req, 'subtitle', ''),
+        style: getParam(req, 'style', 'neon')
+    });
+}));
+
+router.all('/maker/nokia', (req, res) => runVisualTool(req, res, 'maker.nokia', () => {
+    return batch4.renderNokiaCard({
+        text: getParamAny(req, ['text', 'q']),
+        sender: getParam(req, 'sender', 'Shiroko')
+    });
+}));
+
+router.all('/maker/board', (req, res) => runVisualTool(req, res, 'maker.board', () => {
+    return batch4.renderBoardMeme({
+        text: getParamAny(req, ['text', 'q']),
+        title: getParam(req, 'title', ''),
+        style: getParam(req, 'style', 'whiteboard')
+    });
+}));
+
+router.all('/maker/spongebob', (req, res) => runVisualTool(req, res, 'maker.board', () => {
+    return batch4.renderBoardMeme({
+        text: getParamAny(req, ['text', 'q']),
+        title: getParam(req, 'title', ''),
+        style: getParam(req, 'style', 'whiteboard')
+    });
+}));
+
+router.all('/maker/ustadz', (req, res) => runVisualTool(req, res, 'maker.board', () => {
+    return batch4.renderBoardMeme({
+        text: getParamAny(req, ['text', 'q']),
+        title: getParam(req, 'title', 'NASEHAT HARI INI'),
+        style: getParam(req, 'style', 'chalkboard')
+    });
+}));
+
+router.all('/maker/fakengl', (req, res) => runVisualTool(req, res, 'maker.fakengl', () => {
+    return batch4.renderFakeNgl({
+        text: getParamAny(req, ['text', 'q']),
+        header: getParam(req, 'header', 'send me anonymous messages!'),
+        theme: getParam(req, 'theme', 'pink')
+    });
+}));
+
+router.all('/maker/iqcpink', (req, res) => runVisualTool(req, res, 'maker.iqcpink', () => {
+    return batch4.renderIqcPink({
+        text: getParamAny(req, ['text', 'q']),
+        time: getParam(req, 'time', ''),
+        battery: getParam(req, 'battery', 89)
+    });
+}));
+
+router.all('/maker/gamecard', optionalMediaUpload, (req, res) => runVisualTool(req, res, 'maker.gamecard', async () => {
+    const avatarBuffer = await maker.resolveImageBuffer({
+        fileBuffer: getUploadedFileBuffer(req, 'avatar') || getUploadedFileBuffer(req, 'image'),
+        imageBase64: getParamAny(req, ['avatar_base64', 'image_base64']),
+        imageUrl: getParamAny(req, ['avatar_url', 'avatar']),
+        required: false
+    });
+    return batch4.renderGameCard({
+        name: getParamAny(req, ['name', 'username', 'q']),
+        game: getParam(req, 'game', 'mlbb'),
+        rank: getParam(req, 'rank', 'Mythic'),
+        level: getParam(req, 'level', 60),
+        guild: getParam(req, 'guild', ''),
+        winrate: getParam(req, 'winrate', ''),
+        avatarBuffer
+    });
+}));
+
+router.all('/news', (req, res) => runTool(req, res, 'news', () => {
+    return batch4.fetchIndonesiaNews({
+        portal: getParam(req, 'portal', 'cnn'),
+        q: getParam(req, 'q', ''),
+        limit: getParam(req, 'limit', 10)
+    });
+}));
+
+router.all('/news/:portal', (req, res) => runTool(req, res, `news.${req.params.portal}`, () => {
+    return batch4.fetchIndonesiaNews({
+        portal: req.params.portal,
+        q: getParam(req, 'q', ''),
+        limit: getParam(req, 'limit', 10)
+    });
+}));
+
+router.all('/anime/bluearchive', (req, res) => runTool(req, res, 'anime.bluearchive', () => {
+    return batch4.lookupBlueArchive({
+        q: getParamAny(req, ['q', 'name', 'character'], ''),
+        limit: getParam(req, 'limit', 20)
+    });
+}));
+
+router.all('/anime/komiku', (req, res) => runTool(req, res, 'anime.komiku', () => {
+    return batch4.lookupKomiku({
+        q: getParamAny(req, ['q', 'query', 'title'], ''),
+        url: getParam(req, 'url', ''),
+        limit: getParam(req, 'limit', 12)
+    });
+}));
+
+router.all('/search/myinstants', (req, res) => runTool(req, res, 'search.myinstants', () => {
+    return batch4.searchMyInstants({
+        q: getParamAny(req, ['q', 'query']),
+        limit: getParam(req, 'limit', 10)
+    });
 }));
 
 module.exports = router;

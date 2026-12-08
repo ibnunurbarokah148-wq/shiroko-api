@@ -2,11 +2,15 @@ const TOOL_BASE_PRICES_IDR = {
     // Tier 0: Ultra-light / Local & QR (Rp0.5)
     qr: 0.5,
     'qr.scan': 0.5,
+    qris: 0.5,
+    cekplat: 0.5,
+    'mlbb.wr': 0.5,
     math: 0.5,
     unit: 0.5,
     'dev.encode': 0.5,
     'dev.hash': 0.5,
     'dev.keygen': 0.5,
+    'dev.format': 0.5,
 
     // Tier 1: Standard Downloader, Canvas Maker, Stalker, Anime, Utility, Network, Quran (Rp1)
     dl: 1,
@@ -27,10 +31,16 @@ const TOOL_BASE_PRICES_IDR = {
     'net.dns': 1,
     'net.ip': 1,
     'net.http': 1,
+    'net.email': 1,
+    'net.security': 1,
+    'image.exif': 1,
+    'image.ascii': 1,
+    news: 1,
     quran: 1,
 
     // Tier 2: Sharp Image Processing & TTS Audio (Rp2)
     'image.filter': 2,
+    'image.convert': 2,
     tts: 2,
 
     // Tier 3: AI Background Removal HD Alpha PNG (Rp3)
@@ -43,6 +53,8 @@ const PREFIX_BASE_PRICES_IDR = {
     'stalk.': 1,
     'anime.': 1,
     'net.': 1,
+    'news.': 1,
+    'search.': 1,
     'dev.': 0.5
 };
 

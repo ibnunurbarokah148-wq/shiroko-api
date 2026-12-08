@@ -70,12 +70,12 @@ function canAffordModel(rec, resolvedModel, { count = 1, minEstimatedIdr = 0, al
 
 function acquireBudgetSlot(rec, { estimatedCostIdr = 0, maxConcurrent = 6, requirePositive = false } = {}) {
     if (!rec || rec.unlimited) {
-        return { ok: true, release: () => {} };
+        return { ok: true, expand: () => ({ ok: true }), release: () => {} };
     }
 
     const walletBucket = getWalletBucket(rec);
     const keyBucket = getKeyBucket(rec);
-    const cost = Math.max(0, Number(estimatedCostIdr || 0));
+    let reservedCost = Math.max(0, Number(estimatedCostIdr || 0));
 
     const currentInFlight = Number(walletInFlight.get(walletBucket) || 0);
     if (maxConcurrent > 0 && currentInFlight >= maxConcurrent) {
@@ -87,15 +87,15 @@ function acquireBudgetSlot(rec, { estimatedCostIdr = 0, maxConcurrent = 6, requi
         };
     }
 
-    if (requirePositive || cost > 0) {
+    if (requirePositive || reservedCost > 0) {
         const available = getAvailableBalanceIdr(rec);
-        if (available <= 0 || (cost > 0 && available < cost)) {
+        if (available <= 0 || (reservedCost > 0 && available < reservedCost)) {
             return {
                 ok: false,
                 status: 402,
                 code: 'insufficient_balance',
-                message: cost > 0
-                    ? `Insufficient IDR balance (requires at least Rp${Math.ceil(cost)}).`
+                message: reservedCost > 0
+                    ? `Insufficient IDR balance (requires at least Rp${Math.ceil(reservedCost)}).`
                     : 'Insufficient IDR balance. Top up your account or use a :free model.'
             };
         }
@@ -116,14 +116,35 @@ function acquireBudgetSlot(rec, { estimatedCostIdr = 0, maxConcurrent = 6, requi
     }
 
     walletInFlight.set(walletBucket, currentInFlight + 1);
-    if (cost > 0) {
-        walletReservedIdr.set(walletBucket, Number(walletReservedIdr.get(walletBucket) || 0) + cost);
+    if (reservedCost > 0) {
+        walletReservedIdr.set(walletBucket, Number(walletReservedIdr.get(walletBucket) || 0) + reservedCost);
         if (keyBucket) {
-            keyReservedIdr.set(keyBucket, Number(keyReservedIdr.get(keyBucket) || 0) + cost);
+            keyReservedIdr.set(keyBucket, Number(keyReservedIdr.get(keyBucket) || 0) + reservedCost);
         }
     }
 
     let released = false;
+    const expand = (newEstimatedCostIdr) => {
+        const nextCost = Math.max(0, Number(newEstimatedCostIdr || 0));
+        if (released || nextCost <= reservedCost) return { ok: true };
+        const delta = nextCost - reservedCost;
+        const available = getAvailableBalanceIdr(rec);
+        if (available < delta) {
+            return {
+                ok: false,
+                status: 402,
+                code: 'insufficient_balance',
+                message: `Insufficient IDR balance (requires at least Rp${Math.ceil(nextCost)}).`
+            };
+        }
+        walletReservedIdr.set(walletBucket, Number(walletReservedIdr.get(walletBucket) || 0) + delta);
+        if (keyBucket) {
+            keyReservedIdr.set(keyBucket, Number(keyReservedIdr.get(keyBucket) || 0) + delta);
+        }
+        reservedCost = nextCost;
+        return { ok: true };
+    };
+
     const release = () => {
         if (released) return;
         released = true;
@@ -132,20 +153,20 @@ function acquireBudgetSlot(rec, { estimatedCostIdr = 0, maxConcurrent = 6, requi
         if (curFlights <= 0) walletInFlight.delete(walletBucket);
         else walletInFlight.set(walletBucket, curFlights);
 
-        if (cost > 0) {
-            const nextWalletRes = Math.max(0, Number(walletReservedIdr.get(walletBucket) || 0) - cost);
+        if (reservedCost > 0) {
+            const nextWalletRes = Math.max(0, Number(walletReservedIdr.get(walletBucket) || 0) - reservedCost);
             if (nextWalletRes <= 1e-9) walletReservedIdr.delete(walletBucket);
             else walletReservedIdr.set(walletBucket, nextWalletRes);
 
             if (keyBucket) {
-                const nextKeyRes = Math.max(0, Number(keyReservedIdr.get(keyBucket) || 0) - cost);
+                const nextKeyRes = Math.max(0, Number(keyReservedIdr.get(keyBucket) || 0) - reservedCost);
                 if (nextKeyRes <= 1e-9) keyReservedIdr.delete(keyBucket);
                 else keyReservedIdr.set(keyBucket, nextKeyRes);
             }
         }
     };
 
-    return { ok: true, release };
+    return { ok: true, expand, release };
 }
 
 module.exports = {

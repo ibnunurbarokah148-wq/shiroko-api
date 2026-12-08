@@ -14,7 +14,9 @@ const PLATFORMS = [
     { key: 'pinterest', patterns: [/pinterest\.[a-z.]+\//i, 'pin.it/'] },
     { key: 'spotify', patterns: ['open.spotify.com/', 'spotify.link/', 'spoti.fi/'] },
     { key: 'mediafire', patterns: ['mediafire.com/file/', 'mediafire.com/download/'] },
-    { key: 'capcut', patterns: ['capcut.com/'] }
+    { key: 'capcut', patterns: ['capcut.com/'] },
+    { key: 'github', patterns: ['github.com/'] },
+    { key: 'gdrive', patterns: ['drive.google.com/'] }
 ];
 
 let customDownloaderFetcher = null;
@@ -317,11 +319,87 @@ async function downloadCapCut(url) {
     return downloadOpenGraphSocial('capcut', url);
 }
 
+async function downloadGitHub(url) {
+    const valid = assertValidHttpUrl(url);
+    let parsed;
+    try {
+        parsed = new URL(valid);
+    } catch {
+        throw makeInputError('URL GitHub tidak valid.');
+    }
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) {
+        throw makeInputError('URL harus menyertakan owner dan nama repo GitHub (contoh: https://github.com/owner/repo).');
+    }
+    const owner = parts[0];
+    const repo = parts[1].replace(/\.git$/i, '');
+
+    const res = await fetchHttp(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+        headers: {
+            'User-Agent': 'Shiroko-Gateway/2.0',
+            Accept: 'application/vnd.github+json'
+        }
+    });
+    if (res.status === 404) {
+        throw makeInputError(`Repository GitHub "${owner}/${repo}" tidak ditemukan.`, 404);
+    }
+    if (!res.ok || !res.json?.full_name) {
+        throw new Error(res.json?.message || 'Gagal mengambil metadata repository GitHub.');
+    }
+
+    const r = res.json;
+    const branch = r.default_branch || 'main';
+    return {
+        platform: 'github',
+        source_url: valid,
+        owner,
+        repo,
+        full_name: r.full_name,
+        description: r.description || '',
+        default_branch: branch,
+        stars: r.stargazers_count ?? 0,
+        forks: r.forks_count ?? 0,
+        language: r.language || null,
+        size_kb: r.size ?? 0,
+        zip_url: `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/archive/refs/heads/${encodeURIComponent(branch)}.zip`,
+        tar_url: `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/archive/refs/heads/${encodeURIComponent(branch)}.tar.gz`
+    };
+}
+
+async function downloadGDrive(url) {
+    const valid = assertValidHttpUrl(url);
+    const idMatch = valid.match(/\/file\/d\/([A-Za-z0-9_-]+)/) || valid.match(/[?&]id=([A-Za-z0-9_-]+)/);
+    const fileId = idMatch?.[1] || null;
+    if (!fileId) {
+        throw makeInputError('ID file Google Drive tidak ditemukan di URL.');
+    }
+
+    let filename = null;
+    try {
+        const res = await fetchHttp(`https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`);
+        if (res.ok && res.text) {
+            const $ = cheerio.load(res.text);
+            const rawTitle = $('meta[property="og:title"]').attr('content') || $('title').text() || '';
+            const cleaned = rawTitle.replace(/\s*-\s*Google Drive\s*$/i, '').trim();
+            if (cleaned) filename = cleaned;
+        }
+    } catch {}
+
+    return {
+        platform: 'gdrive',
+        source_url: valid,
+        file_id: fileId,
+        filename,
+        download_url: `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
+        preview_url: `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`
+    };
+}
+
 async function downloadAuto(url, explicitPlatform = '') {
     const valid = assertValidHttpUrl(url);
     const platform = String(explicitPlatform || '').trim().toLowerCase() || detectPlatform(valid);
     if (!platform) {
-        throw makeInputError('Platform URL tidak dikenali. Didukung: TikTok, IG, YT, X/Twitter, FB, Pinterest, Spotify, MediaFire, CapCut.');
+        throw makeInputError('Platform URL tidak dikenali. Didukung: TikTok, IG, YT, X/Twitter, FB, Pinterest, Spotify, MediaFire, CapCut, GitHub, GDrive.');
     }
 
     switch (platform) {
@@ -339,6 +417,10 @@ async function downloadAuto(url, explicitPlatform = '') {
         case 'facebook':
         case 'fb': return downloadFacebook(valid);
         case 'capcut': return downloadCapCut(valid);
+        case 'github':
+        case 'gh': return downloadGitHub(valid);
+        case 'gdrive':
+        case 'drive': return downloadGDrive(valid);
         default:
             throw makeInputError(`Platform downloader "${platform}" tidak tersedia.`);
     }
@@ -358,6 +440,8 @@ module.exports = {
     downloadInstagram,
     downloadFacebook,
     downloadCapCut,
+    downloadGitHub,
+    downloadGDrive,
     downloadAuto,
     setDownloaderFetcherForTest
 };

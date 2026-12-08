@@ -1954,6 +1954,32 @@
         { name: 'url', label: 'MediaFire URL', type: 'text', required: true, loc: 'query', placeholder: 'https://www.mediafire.com/file/...', example: 'https://www.mediafire.com/file/example/sample.zip/file' }
       ]
     },
+    {
+      id: 'dl-github',
+      category: 'Downloader',
+      title: 'GitHub Repo Archive',
+      method: 'GET',
+      path: '/v1/tools/dl/github',
+      output: 'json',
+      tag: 'ZIP / TAR',
+      desc: 'Ambil metadata repository GitHub dan tautan arsip ZIP / TAR.GZ branch utama.',
+      params: [
+        { name: 'url', label: 'GitHub Repo URL', type: 'text', required: true, loc: 'query', placeholder: 'https://github.com/expressjs/express', example: 'https://github.com/expressjs/express' }
+      ]
+    },
+    {
+      id: 'dl-gdrive',
+      category: 'Downloader',
+      title: 'Google Drive Direct Link',
+      method: 'GET',
+      path: '/v1/tools/dl/gdrive',
+      output: 'json',
+      tag: 'FILE',
+      desc: 'Resolve direct download link dan nama file dari tautan berbagi Google Drive.',
+      params: [
+        { name: 'url', label: 'Google Drive URL', type: 'text', required: true, loc: 'query', placeholder: 'https://drive.google.com/file/d/.../view', example: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view' }
+      ]
+    },
 
     // 2. MAKER & CANVAS
     {
@@ -2163,6 +2189,143 @@
         { name: 'effect', label: 'Efek Overlay', type: 'select', required: true, loc: 'body', options: ['wanted', 'wasted', 'triggered'], example: 'wanted' }
       ]
     },
+    {
+      id: 'maker-qrisimg',
+      category: 'Maker & Canvas',
+      title: 'QRIS Standee Card',
+      method: 'POST',
+      path: '/v1/tools/maker/qrisimg',
+      output: 'image',
+      tag: 'QRIS STANDEE',
+      desc: 'Render kartu standee QRIS siap cetak dari payload QRIS statis dengan nominal opsional.',
+      params: [
+        { name: 'qris', label: 'Payload QRIS Statis', type: 'text', required: true, loc: 'body', placeholder: '000201010211...', example: '' },
+        { name: 'amount', label: 'Nominal IDR (Opsional)', type: 'text', required: false, loc: 'body', placeholder: '25000', example: '25000' },
+        { name: 'merchant', label: 'Nama Merchant', type: 'text', required: false, loc: 'body', placeholder: 'Shiroko Store', example: 'Shiroko Store' }
+      ]
+    },
+    {
+      id: 'maker-emojimix',
+      category: 'Maker & Canvas',
+      title: 'Emoji Kitchen Mix',
+      method: 'GET',
+      path: '/v1/tools/maker/emojimix',
+      output: 'image',
+      tag: 'PNG / STICKER',
+      desc: 'Gabungkan dua emoji menjadi stiker Google Emoji Kitchen (mendukung alias seperti smile, fire, heart, cry).',
+      params: [
+        { name: 'emoji1', label: 'Emoji 1 / Alias', type: 'text', required: true, loc: 'query', placeholder: 'smile', example: 'smile' },
+        { name: 'emoji2', label: 'Emoji 2 / Alias', type: 'text', required: true, loc: 'query', placeholder: 'fire', example: 'fire' },
+        { name: 'format', label: 'Format Output', type: 'select', required: false, loc: 'query', options: ['png', 'webp', 'sticker', 'json'], example: 'png' }
+      ]
+    },
+    {
+      id: 'maker-nulis',
+      category: 'Maker & Canvas',
+      title: 'Nulis Buku Tulis',
+      method: 'POST',
+      path: '/v1/tools/maker/nulis',
+      output: 'image',
+      tag: 'LOCAL CANVAS',
+      desc: 'Tulis catatan bergaya tulisan tangan di atas kertas buku bergaris.',
+      params: [
+        { name: 'text', label: 'Isi Catatan', type: 'textarea', required: true, loc: 'body', placeholder: 'Belajar API Gateway...', example: 'Hari ini belajar membangun REST API Gateway dengan Node.js.' },
+        { name: 'title', label: 'Judul', type: 'text', required: false, loc: 'body', placeholder: 'Catatan Kuliah', example: 'Catatan Abydos' },
+        { name: 'date', label: 'Tanggal', type: 'text', required: false, loc: 'body', placeholder: '08/12/2026', example: '08/12/2026' }
+      ]
+    },
+    {
+      id: 'maker-textlogo',
+      category: 'Maker & Canvas',
+      title: 'Text Logo Effects',
+      method: 'GET',
+      path: '/v1/tools/maker/textlogo',
+      output: 'image',
+      tag: 'NEON / GOLD / 3D',
+      desc: 'Buat banner logo teks bergaya neon, gold, metal, 3D, atau flaming secara lokal.',
+      params: [
+        { name: 'text', label: 'Teks Utama', type: 'text', required: true, loc: 'query', placeholder: 'SHIROKO', example: 'SHIROKO' },
+        { name: 'subtitle', label: 'Subtitle', type: 'text', required: false, loc: 'query', placeholder: 'AI GATEWAY', example: 'AI GATEWAY' },
+        { name: 'style', label: 'Gaya Logo', type: 'select', required: false, loc: 'query', options: ['neon', 'gold', 'metal', '3d', 'flaming'], example: 'neon' }
+      ]
+    },
+    {
+      id: 'maker-nokia',
+      category: 'Maker & Canvas',
+      title: 'Nokia LCD SMS Meme',
+      method: 'GET',
+      path: '/v1/tools/maker/nokia',
+      output: 'image',
+      tag: 'RETRO LCD',
+      desc: 'Render pesan SMS klasik di layar LCD hijau ponsel Nokia jadul.',
+      params: [
+        { name: 'text', label: 'Isi Pesan SMS', type: 'text', required: true, loc: 'query', placeholder: 'Jangan lupa top up saldo.', example: 'Halo Sensei, misi hari ini sudah selesai!' },
+        { name: 'sender', label: 'Pengirim', type: 'text', required: false, loc: 'query', placeholder: 'Shiroko', example: 'Shiroko' }
+      ]
+    },
+    {
+      id: 'maker-board',
+      category: 'Maker & Canvas',
+      title: 'Whiteboard / Chalkboard Meme',
+      method: 'POST',
+      path: '/v1/tools/maker/board',
+      output: 'image',
+      tag: 'BOARD',
+      desc: 'Render teks di papan tulis putih, papan kapur kelas, atau slide presentasi.',
+      params: [
+        { name: 'text', label: 'Teks di Papan', type: 'textarea', required: true, loc: 'body', placeholder: 'Selalu cek mutasi sebelum ACC.', example: 'Selalu verifikasi mutasi sebelum ACC invoice.' },
+        { name: 'title', label: 'Judul Papan', type: 'text', required: false, loc: 'body', placeholder: 'PENGUMUMAN', example: 'CATATAN PENTING' },
+        { name: 'style', label: 'Model Papan', type: 'select', required: false, loc: 'body', options: ['whiteboard', 'chalkboard', 'presentation'], example: 'whiteboard' }
+      ]
+    },
+    {
+      id: 'maker-fakengl',
+      category: 'Maker & Canvas',
+      title: 'Fake NGL Card',
+      method: 'POST',
+      path: '/v1/tools/maker/fakengl',
+      output: 'image',
+      tag: 'NGL CARD',
+      desc: 'Buat kartu pesan anonim bergaya NGL dengan pilihan tema gradasi.',
+      params: [
+        { name: 'text', label: 'Pesan Anonim', type: 'textarea', required: true, loc: 'body', placeholder: 'API-nya kenceng banget!', example: 'Gateway-nya stabil banget buat bot WA!' },
+        { name: 'header', label: 'Judul Header', type: 'text', required: false, loc: 'body', placeholder: 'send me anonymous messages!', example: 'send me anonymous messages!' },
+        { name: 'theme', label: 'Tema Warna', type: 'select', required: false, loc: 'body', options: ['pink', 'sunset', 'ocean', 'dark'], example: 'pink' }
+      ]
+    },
+    {
+      id: 'maker-iqcpink',
+      category: 'Maker & Canvas',
+      title: 'iQC Pink Aesthetic',
+      method: 'GET',
+      path: '/v1/tools/maker/iqcpink',
+      output: 'image',
+      tag: 'GLASSMORPHISM',
+      desc: 'Render kartu kutipan iOS pastel pink lengkap dengan status bar dan reaction bar.',
+      params: [
+        { name: 'text', label: 'Teks Kutipan', type: 'text', required: true, loc: 'query', placeholder: 'Semangat coding hari ini!', example: 'Semangat coding hari ini, Sensei!' },
+        { name: 'time', label: 'Jam', type: 'text', required: false, loc: 'query', placeholder: '14:30', example: '14:30' }
+      ]
+    },
+    {
+      id: 'maker-gamecard',
+      category: 'Maker & Canvas',
+      title: 'Esports Player Card',
+      method: 'POST',
+      path: '/v1/tools/maker/gamecard',
+      output: 'image',
+      tag: 'GAMING BANNER',
+      desc: 'Buat banner profil gamer untuk MLBB, Free Fire, Valorant, atau Genshin Impact.',
+      params: [
+        { name: 'name', label: 'Nickname Player', type: 'text', required: true, loc: 'body', placeholder: 'ShirokoPro', example: 'ShirokoPro' },
+        { name: 'game', label: 'Game', type: 'select', required: false, loc: 'body', options: ['mlbb', 'ff', 'valorant', 'genshin'], example: 'mlbb' },
+        { name: 'rank', label: 'Rank', type: 'text', required: false, loc: 'body', placeholder: 'Mythical Glory', example: 'Mythical Glory' },
+        { name: 'level', label: 'Level', type: 'text', required: false, loc: 'body', placeholder: '75', example: '75' },
+        { name: 'winrate', label: 'Winrate', type: 'text', required: false, loc: 'body', placeholder: '64.5%', example: '64.5%' },
+        { name: 'guild', label: 'Guild / Squad', type: 'text', required: false, loc: 'body', placeholder: 'Abydos', example: 'Abydos' },
+        { name: 'avatar', label: 'Upload Avatar (Opsional)', type: 'file', required: false, loc: 'file' }
+      ]
+    },
 
     // 3. IMAGE & REMOVEBG
     {
@@ -2195,6 +2358,55 @@
         { name: 'effect', label: 'Filter / Mode', type: 'select', required: true, loc: 'body', options: ['blur', 'grayscale', 'sepia', 'invert', 'pixelate', 'circle', 'resize', 'sticker'], example: 'blur' },
         { name: 'sigma', label: 'Intensitas Blur (sigma)', type: 'text', required: false, loc: 'body', placeholder: '6', example: '6' },
         { name: 'width', label: 'Lebar (untuk resize)', type: 'text', required: false, loc: 'body', placeholder: '512', example: '' }
+      ]
+    },
+    {
+      id: 'img-convert',
+      category: 'Image & RemoveBG',
+      title: 'Image Convert & Compress',
+      method: 'POST',
+      path: '/v1/tools/image/convert',
+      output: 'image',
+      tag: 'SHARP LOCAL',
+      desc: 'Konversi format dan kompres gambar (WebP, JPEG, PNG, AVIF) secara lokal dengan kontrol kualitas dan ukuran.',
+      params: [
+        { name: 'image', label: 'Upload Gambar', type: 'file', required: false, loc: 'file' },
+        { name: 'image_url', label: 'Atau Image URL', type: 'text', required: false, loc: 'body', placeholder: 'https://example.com/photo.png', example: '' },
+        { name: 'to', label: 'Format Tujuan', type: 'select', required: true, loc: 'body', options: ['webp', 'jpeg', 'png', 'avif'], example: 'webp' },
+        { name: 'quality', label: 'Kualitas (1-100)', type: 'text', required: false, loc: 'body', placeholder: '82', example: '82' },
+        { name: 'format', label: 'Output Response', type: 'select', required: false, loc: 'body', options: ['binary', 'json'], example: 'json' }
+      ]
+    },
+    {
+      id: 'img-exif',
+      category: 'Image & RemoveBG',
+      title: 'EXIF Inspector & Stripper',
+      method: 'POST',
+      path: '/v1/tools/image/exif',
+      output: 'json',
+      tag: 'PRIVACY LOCAL',
+      desc: 'Periksa metadata gambar (EXIF/ICC/resolusi) atau hapus metadata privasi dari foto.',
+      params: [
+        { name: 'image', label: 'Upload Gambar', type: 'file', required: false, loc: 'file' },
+        { name: 'image_url', label: 'Atau Image URL', type: 'text', required: false, loc: 'body', placeholder: 'https://example.com/photo.jpg', example: '' },
+        { name: 'strip', label: 'Hapus EXIF', type: 'select', required: false, loc: 'body', options: ['false', 'true'], example: 'false' },
+        { name: 'format', label: 'Output (saat strip=true)', type: 'select', required: false, loc: 'body', options: ['json', 'png', 'jpeg', 'webp'], example: 'json' }
+      ]
+    },
+    {
+      id: 'img-ascii',
+      category: 'Image & RemoveBG',
+      title: 'Image to ASCII Art',
+      method: 'POST',
+      path: '/v1/tools/image/ascii',
+      output: 'json',
+      tag: 'ASCII LOCAL',
+      desc: 'Ubah gambar menjadi teks ASCII Art langsung dari buffer Sharp tanpa API eksternal.',
+      params: [
+        { name: 'image', label: 'Upload Gambar', type: 'file', required: false, loc: 'file' },
+        { name: 'image_url', label: 'Atau Image URL', type: 'text', required: false, loc: 'body', placeholder: 'https://example.com/photo.png', example: '' },
+        { name: 'width', label: 'Lebar Karakter (20-120)', type: 'text', required: false, loc: 'body', placeholder: '64', example: '48' },
+        { name: 'invert', label: 'Invert Terang/Gelap', type: 'select', required: false, loc: 'body', options: ['false', 'true'], example: 'false' }
       ]
     },
 
@@ -2343,6 +2555,19 @@
         { name: 'username', label: 'Username TikTok', type: 'text', required: true, loc: 'query', placeholder: 'tiktok', example: 'tiktok' }
       ]
     },
+    {
+      id: 'stalk-chess',
+      category: 'Stalker',
+      title: 'Chess.com Player Stalker',
+      method: 'GET',
+      path: '/v1/tools/stalk/chess',
+      output: 'json',
+      tag: 'CHESS.COM',
+      desc: 'Ambil profil pemain Chess.com resmi beserta rating Rapid, Blitz, Bullet, dan Daily.',
+      params: [
+        { name: 'username', label: 'Username Chess.com', type: 'text', required: true, loc: 'query', placeholder: 'hikaru', example: 'hikaru' }
+      ]
+    },
 
     // 5. ANIME & MANGA
     {
@@ -2414,14 +2639,17 @@
     {
       id: 'anime-waifu',
       category: 'Anime & Manga',
-      title: 'Random SFW Waifu Art',
+      title: 'Random SFW Waifu (Pixiv)',
       method: 'GET',
       path: '/v1/tools/anime/waifu',
       output: 'json',
-      tag: 'SFW IMAGE',
-      desc: 'Ambil URL gambar anime SFW acak per kategori (waifu, neko, kitsune, megumin, dll).',
+      tag: 'PIXIV SFW',
+      desc: 'Ambil ilustrasi anime SFW acak dari Pixiv berdasarkan karakter/tag (shiroko, hoshino, frieren) atau kategori preset, format json atau image.',
       params: [
-        { name: 'category', label: 'Kategori', type: 'select', required: false, loc: 'query', options: ['waifu', 'neko', 'shinobu', 'megumin', 'kitsune', 'smile', 'pat', 'wink'], example: 'neko' }
+        { name: 'q', label: 'Karakter / Tag Pixiv (Opsional)', type: 'text', required: false, loc: 'query', placeholder: 'shiroko', example: 'shiroko' },
+        { name: 'category', label: 'Kategori Preset', type: 'select', required: false, loc: 'query', options: ['waifu', 'neko', 'kitsune', 'megumin', 'shinobu', 'smile', 'pat', 'wink'], example: 'waifu' },
+        { name: 'limit', label: 'Jumlah Hasil (1-10)', type: 'text', required: false, loc: 'query', placeholder: '1', example: '1' },
+        { name: 'format', label: 'Format Output', type: 'select', required: false, loc: 'query', options: ['json', 'image'], example: 'json' }
       ]
     },
     {
@@ -2436,6 +2664,35 @@
       params: [
         { name: 'image', label: 'Upload Screenshot Anime', type: 'file', required: false, loc: 'file' },
         { name: 'image_url', label: 'Atau Screenshot URL', type: 'text', required: false, loc: 'body', placeholder: 'https://...', example: '' }
+      ]
+    },
+    {
+      id: 'anime-bluearchive',
+      category: 'Anime & Manga',
+      title: 'Blue Archive Student DB',
+      method: 'GET',
+      path: '/v1/tools/anime/bluearchive',
+      output: 'json',
+      tag: 'BLUE ARCHIVE',
+      desc: 'Cari data murid Blue Archive (sekolah, role, senjata, profil, dan potret resmi).',
+      params: [
+        { name: 'q', label: 'Nama Murid (Kosongkan untuk daftar)', type: 'text', required: false, loc: 'query', placeholder: 'shiroko', example: 'shiroko' },
+        { name: 'limit', label: 'Limit Daftar', type: 'text', required: false, loc: 'query', placeholder: '20', example: '12' }
+      ]
+    },
+    {
+      id: 'anime-komiku',
+      category: 'Anime & Manga',
+      title: 'Komiku Manga Search',
+      method: 'GET',
+      path: '/v1/tools/anime/komiku',
+      output: 'json',
+      tag: 'MANGA ID',
+      desc: 'Cari komik/manga bahasa Indonesia di Komiku atau ambil daftar chapter dari URL komik.',
+      params: [
+        { name: 'q', label: 'Judul Komik', type: 'text', required: false, loc: 'query', placeholder: 'frieren', example: 'frieren' },
+        { name: 'url', label: 'Atau URL Komiku Detail', type: 'text', required: false, loc: 'query', placeholder: 'https://komiku.org/manga/...', example: '' },
+        { name: 'limit', label: 'Limit', type: 'text', required: false, loc: 'query', placeholder: '12', example: '10' }
       ]
     },
 
@@ -2668,6 +2925,77 @@
         { name: 'url', label: 'URL Diperiksa', type: 'text', required: true, loc: 'body', placeholder: 'https://example.com', example: 'https://example.com' }
       ]
     },
+    {
+      id: 'util-qris',
+      category: 'Utility & Info',
+      title: 'Dynamic QRIS Generator',
+      method: 'POST',
+      path: '/v1/tools/qris',
+      output: 'json',
+      tag: 'EMVCO LOCAL',
+      desc: 'Ubah payload QRIS statis menjadi QRIS dinamis dengan nominal terkunci dan CRC16 valid.',
+      params: [
+        { name: 'qris', label: 'Payload QRIS Statis', type: 'text', required: true, loc: 'body', placeholder: '000201010211...', example: '' },
+        { name: 'amount', label: 'Nominal IDR', type: 'text', required: true, loc: 'body', placeholder: '25000', example: '25000' },
+        { name: 'format', label: 'Format Output', type: 'select', required: false, loc: 'body', options: ['json', 'png'], example: 'json' }
+      ]
+    },
+    {
+      id: 'util-cekplat',
+      category: 'Utility & Info',
+      title: 'Cek Plat Nomor Indonesia',
+      method: 'GET',
+      path: '/v1/tools/cekplat',
+      output: 'json',
+      tag: 'OFFLINE ID',
+      desc: 'Identifikasi wilayah registrasi kendaraan dan kode seri plat nomor Korlantas Polri secara offline.',
+      params: [
+        { name: 'plate', label: 'Nomor Plat', type: 'text', required: true, loc: 'query', placeholder: 'BK 1234 ABC', example: 'B 1234 XYZ' }
+      ]
+    },
+    {
+      id: 'util-mlbbwr',
+      category: 'Utility & Info',
+      title: 'Kalkulator Winrate MLBB',
+      method: 'GET',
+      path: '/v1/tools/mlbb/wr',
+      output: 'json',
+      tag: 'LOCAL MATH',
+      desc: 'Hitung jumlah kemenangan beruntun yang dibutuhkan untuk mencapai target winrate Mobile Legends.',
+      params: [
+        { name: 'matches', label: 'Total Match', type: 'text', required: true, loc: 'query', placeholder: '100', example: '100' },
+        { name: 'winrate', label: 'Winrate Sekarang (%)', type: 'text', required: true, loc: 'query', placeholder: '50', example: '50' },
+        { name: 'target', label: 'Target Winrate (%)', type: 'text', required: true, loc: 'query', placeholder: '60', example: '60' }
+      ]
+    },
+    {
+      id: 'util-news',
+      category: 'Utility & Info',
+      title: 'Berita Indonesia RSS',
+      method: 'GET',
+      path: '/v1/tools/news/cnn',
+      output: 'json',
+      tag: 'RSS LIVE',
+      desc: 'Agregasi berita terkini dari portal resmi Indonesia (CNN, Antara, CNBC, Tempo, BBC, Republika, Sindonews).',
+      params: [
+        { name: 'q', label: 'Filter Kata Kunci (Opsional)', type: 'text', required: false, loc: 'query', placeholder: 'ekonomi', example: '' },
+        { name: 'limit', label: 'Jumlah Berita', type: 'text', required: false, loc: 'query', placeholder: '10', example: '5' }
+      ]
+    },
+    {
+      id: 'util-myinstants',
+      category: 'Utility & Info',
+      title: 'MyInstants SFX Search',
+      method: 'GET',
+      path: '/v1/tools/search/myinstants',
+      output: 'json',
+      tag: 'AUDIO SFX',
+      desc: 'Cari sound effect meme populer beserta tautan langsung MP3 dari MyInstants.',
+      params: [
+        { name: 'q', label: 'Kata Kunci SFX', type: 'text', required: true, loc: 'query', placeholder: 'bruh', example: 'bruh' },
+        { name: 'limit', label: 'Limit', type: 'text', required: false, loc: 'query', placeholder: '10', example: '8' }
+      ]
+    },
 
     // 7. NETWORK & DEV
     {
@@ -2751,6 +3079,46 @@
       params: [
         { name: 'type', label: 'Tipe', type: 'select', required: false, loc: 'query', options: ['password', 'uuid', 'hex', 'base64url'], example: 'password' },
         { name: 'length', label: 'Panjang', type: 'text', required: false, loc: 'query', placeholder: '20', example: '24' }
+      ]
+    },
+    {
+      id: 'net-email',
+      category: 'Network & Dev',
+      title: 'Email & MX Validator',
+      method: 'GET',
+      path: '/v1/tools/net/email',
+      output: 'json',
+      tag: 'MX + DISPOSABLE',
+      desc: 'Validasi sintaks email, deteksi domain disposable temp-mail, dan cek DNS MX record.',
+      params: [
+        { name: 'email', label: 'Alamat Email', type: 'text', required: true, loc: 'query', placeholder: 'user@gmail.com', example: 'sensei@gmail.com' }
+      ]
+    },
+    {
+      id: 'net-security',
+      category: 'Network & Dev',
+      title: 'HTTP Security & TLS Audit',
+      method: 'GET',
+      path: '/v1/tools/net/security',
+      output: 'json',
+      tag: 'SECURITY SCAN',
+      desc: 'Nilai skor header keamanan HTTP (HSTS, CSP, XFO, XCTO) dan sertifikat TLS website.',
+      params: [
+        { name: 'url', label: 'URL Target', type: 'text', required: true, loc: 'query', placeholder: 'https://example.com', example: 'https://example.com' }
+      ]
+    },
+    {
+      id: 'dev-format',
+      category: 'Network & Dev',
+      title: 'JSON & CJS/ESM Formatter',
+      method: 'POST',
+      path: '/v1/tools/dev/format',
+      output: 'json',
+      tag: 'LOCAL DEV',
+      desc: 'Format/minify JSON atau konversi sintaks modul CommonJS ke ESM dan sebaliknya.',
+      params: [
+        { name: 'code', label: 'Potongan Kode / JSON', type: 'textarea', required: true, loc: 'body', placeholder: '{"hello":"shiroko"}', example: 'const fs = require("fs");\nmodule.exports = fs;' },
+        { name: 'mode', label: 'Mode', type: 'select', required: true, loc: 'body', options: ['json_pretty', 'json_minify', 'cjs2esm', 'esm2cjs'], example: 'cjs2esm' }
       ]
     },
 

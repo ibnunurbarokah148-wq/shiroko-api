@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { isSafeExternalUrl } = require('./upstream.service');
 const { getConfig } = require('../config/env');
 const { detectImageKind } = require('./tools-maker.service');
@@ -324,16 +325,258 @@ async function searchManga(query, limitRaw = 8) {
     };
 }
 
-/* ==================== 6. RANDOM SFW WAIFU ==================== */
-async function getRandomWaifu(categoryRaw = 'waifu') {
-    const cat = String(categoryRaw || 'waifu').trim().toLowerCase();
-    if (!ALLOWED_WAIFU_CATEGORIES.includes(cat)) {
-        throw makeError(
-            `Kategori "${cat}" tidak didukung (gunakan: ${ALLOWED_WAIFU_CATEGORIES.join(', ')}).`,
-            400
-        );
+/* ==================== 6. RANDOM SFW WAIFU (PIXIV + FALLBACK) ==================== */
+const PIXIV_OAUTH_URL = 'https://oauth.secure.pixiv.net/auth/token';
+const PIXIV_API_BASE = 'https://app-api.pixiv.net';
+const PIXIV_CLIENT_ID = 'MOBrBDS8blbauoSck0ZfDbtuzpyT';
+const PIXIV_CLIENT_SECRET = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj';
+const PIXIV_HASH_SECRET = '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c';
+const PIXIV_IMAGE_HEADERS = {
+    Referer: 'https://app-api.pixiv.net/',
+    'User-Agent': 'PixivIOSApp/7.13.3 (iOS 14.6; iPhone13,2)'
+};
+
+const WAIFU_CATEGORY_TO_PIXIV_TAG = {
+    waifu: 'オリジナル',
+    neko: '猫耳',
+    kitsune: '狐耳',
+    megumin: 'めぐみん',
+    shinobu: '胡蝶しのぶ',
+    hug: 'ハグ',
+    pat: 'なでなで',
+    wink: 'ウインク',
+    smile: '笑顔',
+    cuddle: '抱きつき',
+    kiss: 'キス'
+};
+
+let pixivTokenCache = {
+    accessToken: null,
+    refreshTokenUsed: null,
+    expiresAt: 0
+};
+let activePixivAuthPromise = null;
+
+function resetPixivAuthForTest() {
+    pixivTokenCache = { accessToken: null, refreshTokenUsed: null, expiresAt: 0 };
+    activePixivAuthPromise = null;
+}
+
+function getPixivSignedHeaders() {
+    const clientTime = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00');
+    const clientHash = crypto.createHash('md5').update(`${clientTime}${PIXIV_HASH_SECRET}`).digest('hex');
+    return {
+        'App-OS': 'android',
+        'Accept-Language': 'en-us',
+        'App-OS-Version': '9.0',
+        'App-Version': '5.0.234',
+        'User-Agent': 'PixivAndroidApp/5.0.234  (Android 9.0; Pixel 3)',
+        'X-Client-Time': clientTime,
+        'X-Client-Hash': clientHash
+    };
+}
+
+async function ensurePixivAccessToken(config = getConfig(), forceRefresh = false) {
+    const refreshToken = String(config.pixivRefreshToken || '').trim();
+    if (!refreshToken) return null;
+
+    const now = Date.now();
+    if (
+        !forceRefresh &&
+        pixivTokenCache.accessToken &&
+        pixivTokenCache.refreshTokenUsed === refreshToken &&
+        pixivTokenCache.expiresAt - 5 * 60_000 > now
+    ) {
+        return pixivTokenCache.accessToken;
     }
 
+    if (activePixivAuthPromise) return activePixivAuthPromise;
+
+    activePixivAuthPromise = (async () => {
+        const body = new URLSearchParams({
+            client_id: PIXIV_CLIENT_ID,
+            client_secret: PIXIV_CLIENT_SECRET,
+            get_secure_url: 'true',
+            include_policy: 'true',
+            grant_type: 'refresh_token',
+            refresh_token: refreshToken
+        });
+        const res = await fetchHttp(PIXIV_OAUTH_URL, {
+            method: 'POST',
+            headers: {
+                ...getPixivSignedHeaders(),
+                'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: body.toString()
+        }, 15000);
+
+        const accessToken = res.json?.response?.access_token || res.json?.access_token || null;
+        const expiresInSec = Number(res.json?.response?.expires_in || res.json?.expires_in || 3600);
+        if (!res.ok || !accessToken) {
+            throw new Error(res.json?.errors?.system?.message || res.json?.error_description || `Pixiv OAuth HTTP ${res.status}`);
+        }
+
+        pixivTokenCache = {
+            accessToken,
+            refreshTokenUsed: refreshToken,
+            expiresAt: Date.now() + Math.max(300, expiresInSec) * 1000
+        };
+        return accessToken;
+    })().finally(() => {
+        activePixivAuthPromise = null;
+    });
+
+    return activePixivAuthPromise;
+}
+
+function shuffleList(list) {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
+function filterPixivSfw(illusts) {
+    return (illusts || []).filter(img => {
+        if (!img) return false;
+        const imgUrl = img.image_urls?.large || img.image_urls?.medium;
+        if (!imgUrl) return false;
+        if (Number(img.x_restrict || 0) > 0) return false;
+        if (img.sanity_level !== undefined && Number(img.sanity_level) > 4) return false;
+        const hasNsfwTag = Array.isArray(img.tags) && img.tags.some(t => /r-?18|nsfw|ero|hentai/i.test(String(t?.name || '')));
+        return !hasNsfwTag;
+    });
+}
+
+function mapPixivIllust(illust) {
+    const primaryUrl = illust.image_urls?.large || illust.image_urls?.medium;
+    const fallbackUrl = illust.image_urls?.medium || primaryUrl;
+    return {
+        id: String(illust.id),
+        title: illust.title || 'Pixiv Artwork',
+        author: illust.user?.name || 'Unknown Artist',
+        likes: Number(illust.total_bookmarks || 0),
+        tags: (illust.tags || []).slice(0, 8).map(t => t.translated_name || t.name).filter(Boolean),
+        source_url: `https://www.pixiv.net/artworks/${illust.id}`,
+        url: String(primaryUrl).replace('https://i.pximg.net/', 'https://i.pixiv.re/'),
+        pximg_url: primaryUrl,
+        fallback_url: String(fallbackUrl).replace('https://i.pximg.net/', 'https://i.pixiv.re/'),
+        referer: 'https://app-api.pixiv.net/',
+        source: 'pixiv'
+    };
+}
+
+async function resolvePixivTag(query, accessToken) {
+    const clean = String(query || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return 'オリジナル';
+    try {
+        const res = await fetchHttp(
+            `${PIXIV_API_BASE}/v2/search/autocomplete?word=${encodeURIComponent(clean)}&merge_plain_keyword_results=true`,
+            {
+                headers: {
+                    ...getPixivSignedHeaders(),
+                    Authorization: `Bearer ${accessToken}`
+                }
+            },
+            10000
+        );
+        const firstTag = res.json?.tags?.[0]?.name;
+        if (res.ok && firstTag) return String(firstTag).trim();
+    } catch {}
+    return clean;
+}
+
+async function fetchPixivSfwIllusts(tagName, config = getConfig()) {
+    let accessToken = await ensurePixivAccessToken(config);
+    if (!accessToken) return [];
+
+    const cleanTag = String(tagName || '').trim();
+    const candidates = cleanTag.includes('users')
+        ? [cleanTag]
+        : [
+            `${cleanTag} 1000users入り`,
+            `${cleanTag} 500users入り`,
+            `${cleanTag} 100users入り`,
+            cleanTag
+        ];
+
+    let bestItems = [];
+    let retriedAuth = false;
+
+    for (const q of candidates) {
+        const params = new URLSearchParams({
+            word: q,
+            search_target: 'partial_match_for_tags',
+            sort: 'date_desc'
+        });
+        let res = await fetchHttp(`${PIXIV_API_BASE}/v1/search/illust?${params.toString()}`, {
+            headers: {
+                ...getPixivSignedHeaders(),
+                Authorization: `Bearer ${accessToken}`
+            }
+        }, 15000);
+
+        if ((res.status === 401 || res.status === 403) && !retriedAuth) {
+            retriedAuth = true;
+            accessToken = await ensurePixivAccessToken(config, true);
+            res = await fetchHttp(`${PIXIV_API_BASE}/v1/search/illust?${params.toString()}`, {
+                headers: {
+                    ...getPixivSignedHeaders(),
+                    Authorization: `Bearer ${accessToken}`
+                }
+            }, 15000);
+        }
+
+        if (!res.ok) continue;
+
+        let filtered = filterPixivSfw(res.json?.illusts || []);
+        if (q === cleanTag && !cleanTag.includes('users')) {
+            const popular = filtered.filter(item => Number(item.total_bookmarks || 0) >= 100);
+            if (popular.length >= 3) filtered = popular;
+        }
+
+        if (filtered.length > bestItems.length) {
+            bestItems = filtered;
+        }
+        if (bestItems.length >= 3) break;
+    }
+
+    return shuffleList(bestItems).map(mapPixivIllust);
+}
+
+async function downloadPixivImageBuffer(item) {
+    const urls = [...new Set([item?.pximg_url, item?.url, item?.fallback_url].filter(Boolean))];
+    let lastErr = null;
+    for (const targetUrl of urls) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 18000);
+        try {
+            const isPximg = /pximg\.net|pixiv\.re/i.test(targetUrl);
+            const res = await getFetcher()(targetUrl, {
+                headers: isPximg ? PIXIV_IMAGE_HEADERS : { 'User-Agent': UA },
+                signal: controller.signal
+            });
+            if (!res.ok) {
+                lastErr = new Error(`Gagal mengunduh gambar waifu (HTTP ${res.status}).`);
+                continue;
+            }
+            const buffer = Buffer.from(await res.arrayBuffer());
+            if (!buffer.length) continue;
+            const kind = detectImageKind(buffer);
+            const mime = kind === 'png' ? 'image/png' : kind === 'webp' ? 'image/webp' : 'image/jpeg';
+            return { buffer, mime };
+        } catch (err) {
+            lastErr = err;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    throw lastErr || new Error('Gagal mengunduh gambar Pixiv.');
+}
+
+async function fetchFallbackWaifu(cat) {
     if (cat !== 'kitsune') {
         try {
             const res = await fetchHttp(`https://api.waifu.pics/sfw/${encodeURIComponent(cat)}`, {}, 10000);
@@ -349,6 +592,71 @@ async function getRandomWaifu(categoryRaw = 'waifu') {
         return { category: cat, url: hit, source: 'nekos.best' };
     }
     throw new Error('Gagal mengambil gambar waifu SFW saat ini.');
+}
+
+async function getRandomWaifu(categoryOrOpts = 'waifu') {
+    const opts = (categoryOrOpts && typeof categoryOrOpts === 'object')
+        ? categoryOrOpts
+        : { category: categoryOrOpts };
+    const rawQ = String(opts.q || opts.tag || opts.query || '').trim();
+    const rawCat = String(opts.category || 'waifu').trim().toLowerCase();
+    const limit = Math.max(1, Math.min(10, Math.round(Number(opts.limit || 1))));
+    const includeBuffer = Boolean(opts.includeBuffer);
+    const config = getConfig();
+    const hasPixivToken = Boolean(config.pixivRefreshToken);
+    const isKnownCategory = ALLOWED_WAIFU_CATEGORIES.includes(rawCat);
+
+    if (!rawQ && !isKnownCategory) {
+        if (!hasPixivToken || !rawCat) {
+            throw makeError(
+                `Kategori "${rawCat}" tidak didukung (gunakan: ${ALLOWED_WAIFU_CATEGORIES.join(', ')}).`,
+                400
+            );
+        }
+    }
+
+    if (hasPixivToken) {
+        const customQuery = rawQ || (!isKnownCategory ? rawCat : '');
+        try {
+            const accessToken = await ensurePixivAccessToken(config);
+            const searchTag = customQuery
+                ? await resolvePixivTag(customQuery, accessToken)
+                : (WAIFU_CATEGORY_TO_PIXIV_TAG[rawCat] || 'オリジナル');
+
+            const items = await fetchPixivSfwIllusts(searchTag, config);
+            if (items.length > 0) {
+                const picked = items[0];
+                const out = {
+                    category: isKnownCategory ? rawCat : 'custom',
+                    query: searchTag,
+                    ...picked,
+                    ...(limit > 1 ? { items: items.slice(0, limit) } : {})
+                };
+                if (includeBuffer) {
+                    const img = await downloadPixivImageBuffer(picked);
+                    return { ...out, buffer: img.buffer, mime: img.mime };
+                }
+                return out;
+            }
+        } catch (err) {
+            if (customQuery) {
+                throw new Error(`Gagal mencari artwork Pixiv untuk "${customQuery}": ${err.message}`);
+            }
+        }
+
+        if (customQuery) {
+            throw makeError(`Artwork SFW Pixiv untuk "${customQuery}" tidak ditemukan.`, 404);
+        }
+    } else if (rawQ) {
+        throw makeError('PIXIV_REFRESH_TOKEN belum dikonfigurasi untuk pencarian tag Pixiv.', 503);
+    }
+
+    const fallback = await fetchFallbackWaifu(isKnownCategory ? rawCat : 'waifu');
+    if (includeBuffer) {
+        const img = await downloadPixivImageBuffer(fallback);
+        return { ...fallback, buffer: img.buffer, mime: img.mime };
+    }
+    return fallback;
 }
 
 /* ==================== 7. ANIME SCENE SEARCH (TRACE.MOE) ==================== */
@@ -403,11 +711,13 @@ async function traceAnimeScene({ imageBuffer = null, imageUrl = '' } = {}) {
 module.exports = {
     ALLOWED_WAIFU_CATEGORIES,
     setAnimeFetcherForTest,
+    resetPixivAuthForTest,
     searchAnime,
     getAnimeSchedule,
     getAnimeSeasonNow,
     getTopAnime,
     searchManga,
     getRandomWaifu,
+    downloadPixivImageBuffer,
     traceAnimeScene
 };

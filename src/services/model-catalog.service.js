@@ -566,8 +566,6 @@ function resolveModel(requestedId) {
         }
     }
 
-    const dashed = lower.replace(/\s+/g, '-');
-    const isFree = dashed.endsWith(':free');
     const category = inferCategory(raw, null, null);
     return {
         id: raw,
@@ -586,9 +584,7 @@ function resolveModel(requestedId) {
             unorouter: { id: raw, pricing: null },
             tokenmurah: null
         },
-        pricing: isFree
-            ? computeUnifiedPricing({ isFree: true, chargeType: 'per_token', inputIdrPer1M: 0, outputIdrPer1M: 0 }, null, getConfig(), raw)
-            : null
+        pricing: null
     };
 }
 

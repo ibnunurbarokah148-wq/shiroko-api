@@ -429,6 +429,58 @@ async function stalkTiktok(username) {
     throw makeError(`Akun TikTok "@${clean}" tidak ditemukan.`, 404);
 }
 
+/* ==================== 12. CHESS.COM ==================== */
+async function stalkChess(usernameRaw) {
+    const clean = String(usernameRaw || '').trim().replace(/^@/, '').toLowerCase();
+    if (!clean) throw makeError('Parameter username Chess.com wajib diisi.', 400);
+
+    const [profileRes, statsRes] = await Promise.all([
+        fetchHttp(`https://api.chess.com/pub/player/${encodeURIComponent(clean)}`, {
+            headers: { 'User-Agent': 'Shiroko-Gateway/2.0' }
+        }),
+        fetchHttp(`https://api.chess.com/pub/player/${encodeURIComponent(clean)}/stats`, {
+            headers: { 'User-Agent': 'Shiroko-Gateway/2.0' }
+        }).catch(() => null)
+    ]);
+
+    if (profileRes.status === 404 || !profileRes.ok || !profileRes.json?.username) {
+        throw makeError(`Player Chess.com "${clean}" tidak ditemukan.`, 404);
+    }
+
+    const p = profileRes.json;
+    const s = statsRes?.ok && statsRes.json ? statsRes.json : {};
+    const pickMode = (key) => {
+        const m = s[key];
+        if (!m) return null;
+        return {
+            rating: m.last?.rating ?? null,
+            best_rating: m.best?.rating ?? null,
+            record: m.record ? { win: m.record.win ?? 0, loss: m.record.loss ?? 0, draw: m.record.draw ?? 0 } : null
+        };
+    };
+
+    return {
+        platform: 'chess',
+        username: p.username,
+        name: p.name || p.username,
+        title: p.title || null,
+        status: p.status || null,
+        league: p.league || null,
+        followers: p.followers ?? 0,
+        country: p.country ? String(p.country).split('/').pop() : null,
+        joined: p.joined ? new Date(p.joined * 1000).toISOString().slice(0, 10) : null,
+        last_online: p.last_online ? new Date(p.last_online * 1000).toISOString() : null,
+        avatar_url: p.avatar || null,
+        profile_url: p.url || `https://www.chess.com/member/${encodeURIComponent(p.username)}`,
+        ratings: {
+            rapid: pickMode('chess_rapid'),
+            blitz: pickMode('chess_blitz'),
+            bullet: pickMode('chess_bullet'),
+            daily: pickMode('chess_daily')
+        }
+    };
+}
+
 /* ==================== UNIFIED DISPATCHER ==================== */
 const PLATFORM_ALIASES = {
     gh: 'github',
@@ -450,14 +502,16 @@ const PLATFORM_ALIASES = {
     ig: 'instagram',
     instagram: 'instagram',
     tt: 'tiktok',
-    tiktok: 'tiktok'
+    tiktok: 'tiktok',
+    chess: 'chess',
+    chesscom: 'chess'
 };
 
 async function stalkByPlatform(platformRaw, params = {}) {
     const key = PLATFORM_ALIASES[String(platformRaw || '').trim().toLowerCase()];
     if (!key) {
         throw makeError(
-            `Platform stalk "${platformRaw}" tidak didukung (gunakan: github, npm, roblox, genshin, hsr, steam, mlbb, ff, minecraft, instagram, tiktok).`,
+            `Platform stalk "${platformRaw}" tidak didukung (gunakan: github, npm, roblox, genshin, hsr, steam, mlbb, ff, minecraft, instagram, tiktok, chess).`,
             400
         );
     }
@@ -487,6 +541,8 @@ async function stalkByPlatform(platformRaw, params = {}) {
             return stalkInstagram(params.username || params.q);
         case 'tiktok':
             return stalkTiktok(params.username || params.q);
+        case 'chess':
+            return stalkChess(params.username || params.q);
         default:
             throw makeError(`Platform "${platformRaw}" tidak didukung.`, 400);
     }
@@ -505,5 +561,6 @@ module.exports = {
     stalkMinecraft,
     stalkInstagram,
     stalkTiktok,
+    stalkChess,
     stalkByPlatform
 };

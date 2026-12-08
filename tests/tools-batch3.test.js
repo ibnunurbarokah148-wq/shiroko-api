@@ -8,9 +8,9 @@ const path = require('node:path');
 const sharp = require('sharp');
 
 const { setConfigForTest } = require('../src/config/env');
-const { initDb, createUser, createApiKey, flushDb } = require('../src/db/database');
+const { initDb, createUser, createApiKey, flushDb, closeDb } = require('../src/db/database');
 const { setCatalogForTest } = require('../src/services/model-catalog.service');
-const { setAnimeFetcherForTest } = require('../src/services/tools-anime.service');
+const { setAnimeFetcherForTest, resetPixivAuthForTest } = require('../src/services/tools-anime.service');
 const { setExtraFetcherForTest } = require('../src/services/tools-extra.service');
 const { createApp } = require('../src/server');
 
@@ -437,6 +437,121 @@ test('Batch 3: Anime, Network, Dev/Crypto, Al-Quran, Free TTS & Real QR Scanner 
         setExtraFetcherForTest(null);
         flushDb();
         await new Promise(resolve => server.close(resolve));
+        closeDb();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test('Pixiv SFW waifu search filters R-18, supports tag autocomplete, and proxies format=image', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiroko-pixiv-waifu-'));
+    const dbPath = path.join(tempDir, 'pixiv.db');
+    const sampleImg = await sharp({
+        create: { width: 32, height: 32, channels: 3, background: { r: 56, g: 189, b: 248 } }
+    }).png().toBuffer();
+
+    resetPixivAuthForTest();
+    const cfg = setConfigForTest({
+        PORT: '0',
+        ADMIN_SECRET: 'pixiv-admin',
+        TOOL_PRICE_IDR: '0',
+        PIXIV_REFRESH_TOKEN: 'test-pixiv-refresh',
+        DB_PATH: dbPath
+    });
+
+    await initDb(dbPath);
+    const user = createUser({ email: 'pixiv@example.com', name: 'Pixiv Tester', emailVerified: true, balanceIdr: 1000 });
+    const apiKey = createApiKey({ name: 'Pixiv Key', userId: user.id, balanceIdr: 1000 });
+    setCatalogForTest({ unoModels: [], unoPricingData: null, tmRegularModels: [], tmCheapModels: [], config: cfg });
+
+    let oauthCalls = 0;
+    let cdnReferer = null;
+    setAnimeFetcherForTest(async (url, opts = {}) => {
+        const u = String(url);
+        if (u === 'https://oauth.secure.pixiv.net/auth/token') {
+            oauthCalls += 1;
+            return makeMockResponse({ response: { access_token: 'pixiv-access-123', expires_in: 3600 } });
+        }
+        if (u.startsWith('https://app-api.pixiv.net/v2/search/autocomplete')) {
+            return makeMockResponse({
+                tags: [{ name: '砂狼シロコ', translated_name: 'Sunaookami Shiroko' }]
+            });
+        }
+        if (u.startsWith('https://app-api.pixiv.net/v1/search/illust')) {
+            return makeMockResponse({
+                illusts: [
+                    {
+                        id: 999111,
+                        title: 'Blocked R18 Item',
+                        x_restrict: 1,
+                        sanity_level: 6,
+                        tags: [{ name: 'R-18' }],
+                        user: { name: 'BadArtist' },
+                        total_bookmarks: 9999,
+                        image_urls: { large: 'https://i.pximg.net/img-master/r18.jpg', medium: 'https://i.pximg.net/c/r18.jpg' }
+                    },
+                    {
+                        id: 999222,
+                        title: 'Blocked High Sanity Item',
+                        x_restrict: 0,
+                        sanity_level: 6,
+                        tags: [{ name: '砂狼シロコ' }],
+                        user: { name: 'EdgeArtist' },
+                        total_bookmarks: 5000,
+                        image_urls: { large: 'https://i.pximg.net/img-master/edge.jpg', medium: 'https://i.pximg.net/c/edge.jpg' }
+                    },
+                    {
+                        id: 123456,
+                        title: 'Shiroko Cycling SFW',
+                        x_restrict: 0,
+                        sanity_level: 2,
+                        tags: [{ name: '砂狼シロコ', translated_name: 'Sunaookami Shiroko' }, { name: 'ブルーアーカイブ', translated_name: 'Blue Archive' }],
+                        user: { name: 'AbydosSensei' },
+                        total_bookmarks: 2500,
+                        image_urls: { large: 'https://i.pximg.net/img-master/img/shiroko_p0.png', medium: 'https://i.pximg.net/c/540x540_70/shiroko_p0.png' }
+                    }
+                ]
+            });
+        }
+        if (u === 'https://i.pximg.net/img-master/img/shiroko_p0.png') {
+            cdnReferer = opts.headers?.Referer || opts.headers?.referer || null;
+            return makeMockResponse(sampleImg, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        throw new Error(`Unexpected Pixiv mock URL: ${u}`);
+    });
+
+    const app = createApp();
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const authHeader = { Authorization: `Bearer ${apiKey.api_key}` };
+
+    try {
+        const jsonRes = await fetch(`${baseUrl}/v1/tools/anime/waifu?q=shiroko`, { headers: authHeader });
+        assert.equal(jsonRes.status, 200);
+        const json = await jsonRes.json();
+        assert.equal(json.data.source, 'pixiv');
+        assert.equal(json.data.id, '123456');
+        assert.equal(json.data.title, 'Shiroko Cycling SFW');
+        assert.equal(json.data.author, 'AbydosSensei');
+        assert.equal(json.data.likes, 2500);
+        assert.equal(json.data.url, 'https://i.pixiv.re/img-master/img/shiroko_p0.png');
+        assert.equal(json.data.source_url, 'https://www.pixiv.net/artworks/123456');
+        assert.equal(oauthCalls, 1);
+
+        // Second request reuses cached OAuth token and proxies binary image
+        const imgRes = await fetch(`${baseUrl}/v1/tools/anime/waifu?q=shiroko&format=image`, { headers: authHeader });
+        assert.equal(imgRes.status, 200);
+        assert.equal(imgRes.headers.get('content-type'), 'image/png');
+        assert.equal(imgRes.headers.get('x-pixiv-id'), '123456');
+        assert.equal(imgRes.headers.get('x-pixiv-source'), 'pixiv');
+        assert.equal(cdnReferer, 'https://app-api.pixiv.net/');
+        assert.equal(oauthCalls, 1);
+    } finally {
+        resetPixivAuthForTest();
+        setAnimeFetcherForTest(null);
+        flushDb();
+        await new Promise(resolve => server.close(resolve));
+        closeDb();
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
 });

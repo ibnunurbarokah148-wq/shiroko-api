@@ -85,6 +85,7 @@ function loadConfig(overrides = {}) {
         toolFlatPriceIdr: parsedFlatToolPrice,
         toolPricingMode: parsedFlatToolPrice !== null ? 'flat' : 'tiered',
         toolPriceMultiplier: Math.max(0, Number(src.TOOL_PRICE_MULTIPLIER ?? 1)),
+        pixivRefreshToken: String(src.PIXIV_REFRESH_TOKEN || '').trim(),
 
         unoRouterBaseUrl,
         unoRouterOrigin: unoRouterBaseUrl.replace(/\/v1$/, ''),
@@ -97,6 +98,8 @@ function loadConfig(overrides = {}) {
 
         modelSyncIntervalMs: Math.max(30000, Number(src.MODEL_SYNC_INTERVAL_MS || 300000)),
         upstreamTimeoutMs: Math.max(5000, Number(src.UPSTREAM_TIMEOUT_MS || 180000)),
+        defaultMaxOutputTokens: Math.max(64, Number(src.DEFAULT_MAX_OUTPUT_TOKENS || 4096)),
+        allowPassthroughModels: parseBool(src.ALLOW_PASSTHROUGH_MODELS, false),
 
         usdToIdr: Math.max(1, Number(src.USD_TO_IDR || 18000)),
         unoGroupRatioMode,
