@@ -22,6 +22,7 @@ function loadConfig(overrides = {}) {
 
     const unoRouterBaseUrl = String(src.UNOROUTER_BASE_URL || 'https://api.unorouter.com/v1').replace(/\/+$/, '');
     const tokenMurahBaseUrl = String(src.TOKENMURAH_BASE_URL || 'https://tokenmurah.net/v1').replace(/\/+$/, '');
+    const xkiroBaseUrl = String(src.XKIRO_BASE_URL || 'https://api.xkiro.com/v1').replace(/\/+$/, '');
 
     const ratioMode = String(src.UNOROUTER_GROUP_RATIO_MODE || 'avg').toLowerCase();
     const unoGroupRatioMode = ['min', 'avg', 'max'].includes(ratioMode) ? ratioMode : 'avg';
@@ -90,11 +91,23 @@ function loadConfig(overrides = {}) {
         unoRouterBaseUrl,
         unoRouterOrigin: unoRouterBaseUrl.replace(/\/v1$/, ''),
         unoRouterKeys: parseKeyList(src.UNOROUTER_API_KEY),
+        unoRouterIncludeFreeModels: parseBool(src.UNOROUTER_INCLUDE_FREE_MODELS, false),
 
         tokenMurahBaseUrl,
         tokenMurahOrigin: tokenMurahBaseUrl.replace(/\/v1$/, ''),
         tokenMurahRegularKeys: parseKeyList(src.TOKENMURAH_API_KEY),
         tokenMurahCheapKeys: parseKeyList(src.TOKENMURAH_CHEAP_API_KEY),
+
+        xkiroBaseUrl,
+        xkiroOrigin: xkiroBaseUrl.replace(/\/v1$/, ''),
+        xkiroKeys: parseKeyList(src.XKIRO_API_KEY),
+
+        freeAiDailyRequestLimit: Math.max(0, Math.floor(Number(src.FREE_AI_DAILY_REQUEST_LIMIT ?? 30))),
+        freeAiDailyTokenLimit: Math.max(0, Math.floor(Number(src.FREE_AI_DAILY_TOKEN_LIMIT ?? 50000))),
+        freeAiRpmLimit: Math.max(0, Math.floor(Number(src.FREE_AI_RPM_LIMIT ?? 5))),
+
+        freeToolsDailyRequestLimit: Math.max(0, Math.floor(Number(src.FREE_TOOLS_DAILY_REQUEST_LIMIT ?? 50))),
+        freeToolsRpmLimit: Math.max(0, Math.floor(Number(src.FREE_TOOLS_RPM_LIMIT ?? 10))),
 
         modelSyncIntervalMs: Math.max(30000, Number(src.MODEL_SYNC_INTERVAL_MS || 300000)),
         upstreamTimeoutMs: Math.max(5000, Number(src.UPSTREAM_TIMEOUT_MS || 180000)),

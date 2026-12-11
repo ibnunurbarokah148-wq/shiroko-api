@@ -14,7 +14,7 @@
   </script>
   <title>SHIROKO // AI Unified OpenAI, OpenRouter &amp; Anthropic Gateway</title>
   <link rel="icon" type="image/svg+xml" href="/logo-shiroko.svg">
-  <link rel="stylesheet" href="/styles.css?v=13">
+  <link rel="stylesheet" href="/styles.css?v=17">
 </head>
 <body class="is-lobby">
   <!-- Inline SVG Vector Sprite (shared across navbar, lobby, cards & dialogs) -->
@@ -141,6 +141,9 @@
     </symbol>
     <symbol id="ico-play" viewBox="0 0 24 24" fill="currentColor" stroke="none">
       <polygon points="6 4 20 12 6 20 6 4"/>
+    </symbol>
+    <symbol id="ico-flame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 2c.5 3.5-2 5.5-2 8.5a4 4 0 0 0 8 0c0-2-1-3.5-2-5 2.5 1.5 5 4.5 5 8.5a9 9 0 0 1-18 0c0-4.5 3.5-8.5 9-12z"/>
     </symbol>
     <symbol id="ico-google" viewBox="0 0 24 24">
       <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.58-5.15 3.58-8.83z"/>
@@ -482,7 +485,11 @@
             <ul class="pricing-check-list">
               <li>
                 <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
-                <span>Akses penuh ke semua model <code>:free</code></span>
+                <span id="pricing-free-quota-copy">Akses model AI gratis (jatah 30 req &amp; 50.000 token/hari per user, reset 07:00 WIB)</span>
+              </li>
+              <li>
+                <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                <span id="pricing-free-tools-quota-copy">Akses Tools API gratis (jatah 50 req/hari per user, 10 RPM, reset 07:00 WIB)</span>
               </li>
               <li>
                 <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
@@ -685,6 +692,11 @@
                   <span>Gratis</span>
                   <span class="pill-count tabular" id="count-cat-free">0</span>
                 </button>
+                <button type="button" class="category-pill-btn" data-category="uncensored">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-flame"></use></svg>
+                  <span>Uncensored</span>
+                  <span class="pill-count tabular" id="count-cat-uncensored">0</span>
+                </button>
               </div>
             </div>
 
@@ -779,7 +791,7 @@
             <form id="pg-chat-form" class="section-card-body stack-form">
               <label class="field">
                 <span class="field-label">Model ID / Alias</span>
-                <input type="text" id="pg-chat-model" list="chat-model-datalist" value="gpt-6-luna:free" required placeholder="gpt-6-luna:free atau claude-haiku-4.5">
+                <input type="text" id="pg-chat-model" list="chat-model-datalist" value="qwen/qwen3.8-omni-flash:free" required placeholder="qwen/qwen3.8-omni-flash:free atau claude-haiku-4.5">
                 <datalist id="chat-model-datalist"></datalist>
               </label>
 
@@ -850,7 +862,7 @@
             <form id="pg-image-form" class="section-card-body stack-form">
               <label class="field">
                 <span class="field-label">Image Model ID</span>
-                <input type="text" id="pg-image-model" list="image-model-datalist" value="flux.1-schnell:free" required>
+                <input type="text" id="pg-image-model" list="image-model-datalist" value="anima-turbo:free" required>
                 <datalist id="image-model-datalist"></datalist>
               </label>
 
@@ -1004,87 +1016,240 @@
 
     <!-- ==================== VIEW 4: RINGKASAN (CLIENT DASHBOARD) ==================== -->
     <section id="view-console" class="view-section" hidden>
-      <div class="ws-container">
-        <div class="ws-page-header">
+      <div class="ws-container ov-wrap">
+        <div class="ov-header">
           <div>
-            <h1 class="ws-page-title" id="console-greeting">Ringkasan</h1>
-            <p class="ws-page-sub" id="console-date">Ringkasan saldo dompet, API key aktif, dan aktivitas gateway Anda.</p>
+            <h1 class="ov-greeting" id="console-greeting">Halo, Sensei</h1>
+            <p class="ov-subtitle" id="console-date">Ringkasan aktivitas akun Shiroko API Anda hari ini.</p>
           </div>
-          <div class="ws-header-actions">
-            <button type="button" class="btn btn-sm" data-jump="models">
-              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-layers"></use></svg>
-              <span>Model &amp; harga</span>
+          <div class="ov-header-actions">
+            <button type="button" class="ov-docs-btn" data-jump="docs">
+              <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-book"></use></svg>
+              <span>Docs</span>
             </button>
-            <button type="button" class="btn btn-primary btn-sm" data-open-create-user-key>
-              <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-key"></use></svg>
+            <button type="button" class="ov-docs-btn is-accent" data-open-create-user-key>
+              <svg class="svg-icon" width="15" height="15" aria-hidden="true"><use href="#ico-key"></use></svg>
               <span>Buat API key</span>
             </button>
           </div>
         </div>
 
-        <div class="ws-stack">
-          <div class="ws-kpi-grid" aria-label="Ringkasan akun">
-            <div class="stat-tile">
-              <span class="stat-tile-label">SALDO DOMPET</span>
-              <strong class="stat-tile-val tabular" id="kpi-user-balance">Rp0</strong>
-              <span class="stat-tile-cap" id="kpi-user-usage">0 req · 0 tok</span>
-            </div>
-            <div class="stat-tile">
-              <span class="stat-tile-label">API KEY AKTIF</span>
-              <strong class="stat-tile-val tabular" id="kpi-user-keys-count">0</strong>
-              <span class="stat-tile-cap">Key pribadi terdaftar</span>
-            </div>
-            <div class="stat-tile">
-              <span class="stat-tile-label">TOTAL PEMAKAIAN</span>
-              <strong class="stat-tile-val tabular" id="kpi-user-total-billed">Rp0</strong>
-              <span class="stat-tile-cap">Akumulasi tagihan IDR</span>
-            </div>
-            <div class="stat-tile">
-              <span class="stat-tile-label">MODEL TERSEDIA</span>
-              <strong class="stat-tile-val tabular" id="kpi-catalog-total">0</strong>
-              <span class="stat-tile-cap">Siap pakai dalam katalog</span>
-            </div>
+        <div class="ov-stack">
+          <!-- ROW 1: 4 KPI CARDS -->
+          <div class="ov-kpi-grid" aria-label="Ringkasan metrik akun">
+            <article class="ov-card ov-kpi-card">
+              <div class="ov-kpi-top">
+                <span class="ov-kpi-label">Saldo Dompet</span>
+                <span class="ov-icon-box is-emerald" aria-hidden="true">
+                  <svg class="svg-icon" width="16" height="16"><use href="#ico-wallet"></use></svg>
+                </span>
+              </div>
+              <strong class="ov-kpi-val tabular" id="kpi-user-balance">Rp0</strong>
+              <span class="ov-kpi-sub" id="kpi-balance-sub">Top up untuk mulai memakai model berbayar</span>
+              <button type="button" class="ov-kpi-link" data-jump="wallet">
+                <span>Top up</span>
+                <svg class="svg-icon" width="13" height="13" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+              </button>
+            </article>
+
+            <article class="ov-card ov-kpi-card">
+              <div class="ov-kpi-top">
+                <span class="ov-kpi-label">Pemakaian &middot; 30 hari</span>
+                <span class="ov-icon-box is-sky" aria-hidden="true">
+                  <svg class="svg-icon" width="16" height="16"><use href="#ico-chart"></use></svg>
+                </span>
+              </div>
+              <strong class="ov-kpi-val tabular" id="kpi-spend-30d">Rp0</strong>
+              <span class="ov-kpi-sub">30 hari terakhir</span>
+              <span class="ov-kpi-trend tabular" id="kpi-spend-30d-trend">0% vs periode lalu</span>
+            </article>
+
+            <article class="ov-card ov-kpi-card">
+              <div class="ov-kpi-top">
+                <span class="ov-kpi-label">Request &middot; 30 hari</span>
+                <span class="ov-icon-box is-emerald" aria-hidden="true">
+                  <svg class="svg-icon" width="16" height="16"><use href="#ico-zap"></use></svg>
+                </span>
+              </div>
+              <strong class="ov-kpi-val tabular" id="kpi-requests-30d">0</strong>
+              <span class="ov-kpi-sub tabular" id="kpi-tokens-30d">0 tokens</span>
+              <span class="ov-kpi-trend tabular" id="kpi-requests-30d-trend">0% vs periode lalu</span>
+            </article>
+
+            <article class="ov-card ov-kpi-card">
+              <div class="ov-kpi-top">
+                <span class="ov-kpi-label">Rata-rata biaya/hari</span>
+                <span class="ov-icon-box is-cyan" aria-hidden="true">
+                  <svg class="svg-icon" width="16" height="16"><use href="#ico-clock"></use></svg>
+                </span>
+              </div>
+              <strong class="ov-kpi-val tabular" id="kpi-avg-spend-7d">Rp0</strong>
+              <span class="ov-kpi-sub">7 hari terakhir</span>
+              <span class="ov-kpi-trend tabular" id="kpi-avg-spend-meta">Akumulasi: Rp0</span>
+            </article>
           </div>
 
-          <div class="two-col-grid">
-            <article class="ws-section-card">
-              <div class="ws-card-head">
-                <div>
-                  <h2 class="ws-card-title">Aktivitas Request Terbaru</h2>
-                  <p class="ws-card-sub">5 permintaan terakhir dari API key Anda</p>
+          <!-- ROW 2: USAGE ALLOWANCE + PAYG HIGHLIGHT -->
+          <div class="ov-mid-grid">
+            <article class="ov-card ov-allowance-card">
+              <div class="ov-card-head">
+                <div class="ov-card-title-row">
+                  <h2 class="ov-card-title">Kuota Gratis &amp; Pemakaian</h2>
                 </div>
-                <button type="button" class="ws-text-link" data-jump="logs">Lihat semua</button>
+                <span class="ov-pill-badge is-emerald" id="ov-tier-badge">FREE TIER</span>
               </div>
-              <div tabindex="0" role="region" aria-labelledby="overview-recent-caption" class="table-wrapper compact-table">
-                <table class="data-table usage-table">
+
+              <div class="ov-meter-group">
+                <div class="ov-meter-block">
+                  <div class="ov-meter-head">
+                    <span class="ov-meter-name">Model AI Gratis</span>
+                    <span class="ov-meter-reset tabular" id="ov-ai-reset">reset 07:00 WIB</span>
+                  </div>
+                  <div class="ov-progress-track" role="progressbar" aria-label="Kuota Model AI Gratis" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ov-ai-track">
+                    <div class="ov-progress-fill is-emerald" id="ov-ai-bar" style="width:0%"></div>
+                  </div>
+                  <div class="ov-meter-foot tabular">
+                    <span id="ov-ai-usage-text">0 / 30 req &middot; 0 / 50.000 token</span>
+                    <span id="ov-ai-pct">0%</span>
+                  </div>
+                </div>
+
+                <div class="ov-meter-block">
+                  <div class="ov-meter-head">
+                    <span class="ov-meter-name">Tools API Gratis</span>
+                    <span class="ov-meter-reset tabular" id="ov-tools-reset">10 RPM &middot; reset 07:00 WIB</span>
+                  </div>
+                  <div class="ov-progress-track" role="progressbar" aria-label="Kuota Tools API Gratis" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ov-tools-track">
+                    <div class="ov-progress-fill is-sky" id="ov-tools-bar" style="width:0%"></div>
+                  </div>
+                  <div class="ov-meter-foot tabular">
+                    <span id="ov-tools-usage-text">0 / 50 req hari ini</span>
+                    <span id="ov-tools-pct">0%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ov-payg-divider"></div>
+
+              <div class="ov-payg-summary">
+                <div>
+                  <div class="ov-payg-title">Pemakaian Pay-as-you-go</div>
+                  <div class="ov-payg-since" id="ov-payg-since">sejak 1 bulan ini</div>
+                </div>
+                <div class="ov-payg-right tabular">
+                  <strong class="ov-payg-val" id="ov-payg-month">Rp0</strong>
+                  <span class="ov-payg-wallet" id="ov-payg-wallet">Dompet: Rp0</span>
+                </div>
+              </div>
+              <p class="ov-payg-note">Dipotong dari saldo dompet, terpisah dari kuota gratis harian AI &amp; Tools.</p>
+            </article>
+
+            <article class="ov-card ov-promo-card">
+              <div class="ov-promo-head">
+                <span class="ov-icon-box is-emerald-lg" aria-hidden="true">
+                  <svg class="svg-icon" width="18" height="18"><use href="#ico-spark"></use></svg>
+                </span>
+                <h2 class="ov-promo-title">Akses Penuh Pay-As-You-Go</h2>
+              </div>
+              <p class="ov-promo-desc">Top-up saldo IDR via QRIS untuk akses seluruh model flagship dan Tools API tanpa batas harian. Saldo dompet tidak pernah hangus.</p>
+              <ul class="ov-promo-list">
+                <li>
+                  <svg class="svg-icon ov-promo-check" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                  <span id="ov-promo-models-copy">Akses seluruh model GPT, Claude, Gemini, DeepSeek &amp; Image Studio</span>
+                </li>
+                <li>
+                  <svg class="svg-icon ov-promo-check" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                  <span>Otomatis lanjut PAYG saat kuota Tools API gratis harian habis</span>
+                </li>
+                <li>
+                  <svg class="svg-icon ov-promo-check" width="15" height="15" aria-hidden="true"><use href="#ico-check"></use></svg>
+                  <span>Multi API key dengan spend limit dan tarif IDR transparan</span>
+                </li>
+              </ul>
+              <div class="ov-promo-foot">
+                <div class="ov-promo-pricing">
+                  <span class="ov-promo-from">Mulai</span>
+                  <strong class="ov-promo-price tabular">Rp10.000</strong>
+                  <span class="ov-promo-unit">/top-up</span>
+                </div>
+                <button type="button" class="ov-promo-cta" data-jump="wallet">
+                  <span>Top-Up QRIS</span>
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+                </button>
+              </div>
+            </article>
+          </div>
+
+          <!-- ROW 3: RECENT REQUESTS + RIGHT SIDEBAR CARDS -->
+          <div class="ov-bottom-grid">
+            <article class="ov-card ov-recent-card">
+              <div class="ov-card-head">
+                <h2 class="ov-card-title">Request Terbaru</h2>
+                <button type="button" class="ov-link-btn" data-jump="logs">Lihat semua</button>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="overview-recent-caption" class="ov-table-wrap">
+                <table class="ov-recent-table">
                   <caption id="overview-recent-caption" class="sr-only">Recent account request activity</caption>
                   <thead>
                     <tr>
                       <th scope="col">Model</th>
-                      <th scope="col">Tokens</th>
-                      <th scope="col">Biaya</th>
-                      <th scope="col">Status</th>
+                      <th scope="col" class="is-num">Tokens</th>
+                      <th scope="col" class="is-num">Biaya</th>
+                      <th scope="col" class="is-center">Status</th>
+                      <th scope="col" class="is-num">Waktu</th>
                     </tr>
                   </thead>
                   <tbody id="overview-recent-tbody">
-                    <tr><td colspan="4" class="empty-cell">Belum ada aktivitas request.</td></tr>
+                    <tr><td colspan="5" class="ov-empty-cell">Belum ada aktivitas request.</td></tr>
                   </tbody>
                 </table>
               </div>
             </article>
 
-            <article class="ws-section-card">
-              <div class="ws-card-head">
-                <div>
-                  <h2 class="ws-card-title">Endpoint API Gateway</h2>
-                  <p class="ws-card-sub">Kompatibel OpenAI SDK, OpenRouter, &amp; Claude Code</p>
+            <div class="ov-side-stack">
+              <article class="ov-card ov-side-card">
+                <div class="ov-side-head">
+                  <svg class="svg-icon ov-side-ico" width="15" height="15" aria-hidden="true"><use href="#ico-key"></use></svg>
+                  <h2 class="ov-card-title">API Key</h2>
+                  <span class="ov-side-count tabular" id="kpi-user-keys-count">0 aktif</span>
                 </div>
-                <button type="button" class="ws-text-link" data-jump="docs">Panduan setup</button>
-              </div>
-              <div class="ws-card-body">
-                <div class="endpoint-list" id="console-endpoints-list"></div>
-              </div>
-            </article>
+                <div class="ov-key-box">
+                  <code class="ov-key-code" id="ov-key-preview">Belum ada API key</code>
+                </div>
+                <button type="button" class="ov-outline-btn" data-jump="keys">
+                  <svg class="svg-icon" width="14" height="14" aria-hidden="true"><use href="#ico-key"></use></svg>
+                  <span>Kelola API keys</span>
+                </button>
+              </article>
+
+              <article class="ov-card ov-side-card">
+                <div class="ov-side-head">
+                  <h2 class="ov-card-title">Model Teratas (30 hari)</h2>
+                </div>
+                <ul class="ov-top-models" id="ov-top-models-list">
+                  <li class="ov-top-empty">Belum ada penggunaan dalam 30 hari terakhir.</li>
+                </ul>
+              </article>
+
+              <article class="ov-card ov-side-card">
+                <div class="ov-side-head">
+                  <h2 class="ov-card-title">Mulai Cepat</h2>
+                  <button type="button" class="ov-copy-mini" id="btn-ov-copy-curl" title="Salin perintah cURL">
+                    <svg class="svg-icon" width="13" height="13" aria-hidden="true"><use href="#ico-copy"></use></svg>
+                    <span>Salin</span>
+                  </button>
+                </div>
+                <pre class="ov-code-pre"><code id="ov-quickstart-code">curl https://api.shiroko-project.com/v1/chat/completions \
+  -H "Authorization: Bearer $SHIROKO_API_KEY" \
+  -d '{"model":"qwen/qwen3.8-omni-flash:free",
+       "messages":[{"role":"user",
+       "content":"Halo!"}]}'</code></pre>
+                <button type="button" class="ov-outline-btn" data-jump="docs">
+                  <span>Dokumentasi lengkap</span>
+                  <svg class="svg-icon" width="13" height="13" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+                </button>
+              </article>
+            </div>
           </div>
         </div>
       </div>
@@ -1447,6 +1612,7 @@
                           <tr><th><code>x-shiroko-route</code></th><td>Jalur eksekusi (<code>primary</code> atau <code>failover</code> saat auto-failover aktif)</td></tr>
                           <tr><th><code>x-shiroko-cost-idr</code></th><td>Biaya aktual request dalam Rupiah (IDR) yang dipotong dari saldo dompet</td></tr>
                           <tr><th><code>X-RateLimit-Limit / Remaining / Reset</code></th><td>Batas RPM per API key, sisa kuota menit berjalan, dan waktu reset</td></tr>
+                          <tr><th><code>X-FreeLimit-Requests / Tokens / Reset</code></th><td>Jatah harian AI gratis per user (30 req &amp; 50.000 token/hari, 5 RPM, reset 00:00 UTC / 07:00 WIB)</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -2021,6 +2187,16 @@
         <input type="number" id="edit-user-add-balance" value="0" step="1000">
       </label>
 
+      <label class="field">
+        <span class="field-label">Override Free AI Limit / Hari (kosong = default)</span>
+        <input type="number" id="edit-user-free-ai-limit" min="0" step="1" placeholder="Default (30)">
+      </label>
+
+      <label class="field">
+        <span class="field-label">Override Free Tools Limit / Hari (kosong = default, 0 = nonaktif)</span>
+        <input type="number" id="edit-user-free-tools-limit" min="0" step="1" placeholder="Default (50)">
+      </label>
+
       <div class="toggle-row">
         <label class="checkbox-field">
           <input type="checkbox" id="edit-user-unlimited">
@@ -2061,6 +2237,6 @@
   </dialog>
 
   <div id="toast-region" class="toast-region" aria-live="polite"></div>
-  <script src="/app.js?v=13"></script></script>
+  <script src="/app.js?v=17"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ const {
     buildOpenCodeConfig
 } = require('../services/model-catalog.service');
 const { resolvePublicOrigin } = require('../services/auth.service');
+const { getFreeQuotaStatus, getFreeToolsQuotaStatus } = require('../services/free-quota.service');
 
 const router = express.Router();
 
@@ -30,6 +31,17 @@ router.get('/health', (_req, res) => {
         uptimeSec: Math.round(process.uptime()),
         tool_price_idr: config.toolFlatPriceIdr !== null ? config.toolFlatPriceIdr : 0,
         tool_pricing: getToolPricingSummary(config),
+        free_ai_limits: {
+            daily_requests: config.freeAiDailyRequestLimit,
+            daily_tokens: config.freeAiDailyTokenLimit,
+            rpm: config.freeAiRpmLimit,
+            reset_utc: '00:00'
+        },
+        free_tools_limits: {
+            daily_requests: config.freeToolsDailyRequestLimit,
+            rpm: config.freeToolsRpmLimit,
+            reset_utc: '00:00'
+        },
         catalog: {
             lastSyncedAt: catalog.lastSyncedAt,
             ...getPublicCatalogStats(catalog)
@@ -43,7 +55,8 @@ router.get('/api/pricing', requireUserOrAdmin, (req, res) => {
         type: req.query.type,
         ha: req.query.ha,
         capability: req.query.capability,
-        free: req.query.free
+        free: req.query.free,
+        uncensored: req.query.uncensored
     });
     return res.json(data);
 });
@@ -55,11 +68,14 @@ router.get('/api/usage', requireApiKey({ checkBalance: false }), (req, res) => {
             return res.json({
                 key: null,
                 user: { id: req.user.id, name: req.user.name, balance_idr: req.user.balance_idr },
+                free_quota: getFreeQuotaStatus(req.user),
+                free_tools_quota: getFreeToolsQuotaStatus(req.user),
                 totals: summary.totals,
+                overview: summary.overview,
                 recent: (summary.recent || []).map(sanitizeUsageRow)
             });
         }
-        return res.json({ key: null, totals: {}, recent: [] });
+        return res.json({ key: null, free_quota: null, free_tools_quota: null, totals: {}, overview: null, recent: [] });
     }
     const summary = getKeyUsageSummary(req.apiKeyRecord.id, req.query.limit || 50);
     return res.json({
@@ -73,7 +89,10 @@ router.get('/api/usage', requireApiKey({ checkBalance: false }), (req, res) => {
             unlimited: req.apiKeyRecord.unlimited,
             rate_limit_rpm: req.apiKeyRecord.rate_limit_rpm
         },
+        free_quota: getFreeQuotaStatus(req.apiKeyRecord),
+        free_tools_quota: getFreeToolsQuotaStatus(req.apiKeyRecord),
         totals: summary.totals,
+        overview: summary.overview,
         recent: (summary.recent || []).map(sanitizeUsageRow)
     });
 });

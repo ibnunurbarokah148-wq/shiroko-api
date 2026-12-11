@@ -18,6 +18,7 @@ const {
     updateTopupBotNotified
 } = require('../db/database');
 const { serializePublicUser } = require('../services/auth.service');
+const { getFreeQuotaStatus, getFreeToolsQuotaStatus } = require('../services/free-quota.service');
 const {
     makeDynamicQris,
     parseQrisDetails,
@@ -45,7 +46,10 @@ router.get('/profile', (req, res) => {
     return res.json({
         user: serializePublicUser(req.user),
         key_count: keys.length,
-        totals: summary.totals
+        free_quota: getFreeQuotaStatus(req.user),
+        free_tools_quota: getFreeToolsQuotaStatus(req.user),
+        totals: summary.totals,
+        overview: summary.overview
     });
 });
 
@@ -175,7 +179,10 @@ router.get('/usage', (req, res) => {
     });
     return res.json({
         user: serializePublicUser(req.user),
+        free_quota: getFreeQuotaStatus(req.user),
+        free_tools_quota: getFreeToolsQuotaStatus(req.user),
         totals: summary.totals,
+        overview: summary.overview,
         recent: sanitizedRecent
     });
 });

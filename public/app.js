@@ -42,6 +42,12 @@
     modelsLayout: 'table',
     toolPriceIdr: 0,
     toolPricing: { mode: 'tiered', flat_idr: null, multiplier: 1, prices: {} },
+    freeAiLimits: null,
+    freeToolsLimits: null,
+    userFreeQuota: null,
+    userFreeToolsQuota: null,
+    userOverview: null,
+    userKeys: [],
     toolsCategoryFilter: 'all',
     toolsSearchQuery: '',
     activeToolId: 'maker-brat',
@@ -469,19 +475,12 @@
   }
 
   function setupGreeting() {
-    const hour = new Date().getHours();
-    const greeting =
-      hour >= 5 && hour < 12
-        ? 'Good morning'
-        : hour >= 12 && hour < 18
-          ? 'Good afternoon'
-          : 'Good evening';
-    $('console-greeting').textContent = `${greeting}, ${state.currentUser?.name || 'Sensei'}`;
-    $('console-date').textContent = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    }).toUpperCase();
+    if ($('console-greeting')) {
+      $('console-greeting').textContent = `Halo, ${state.currentUser?.name || 'Sensei'}`;
+    }
+    if ($('console-date')) {
+      $('console-date').textContent = 'Ringkasan aktivitas akun Shiroko API Anda hari ini.';
+    }
   }
 
   async function apiFetch(url, options = {}) {
@@ -561,6 +560,28 @@
         if ($('hero-stat-chat')) $('hero-stat-chat').textContent = formatNum(c.chatModels || 0);
         if ($('hero-stat-image')) $('hero-stat-image').textContent = formatNum(c.imageModels || 0);
         if ($('hero-stat-free')) $('hero-stat-free').textContent = formatNum(c.freeModels || 0);
+      if (data.free_ai_limits) {
+        state.freeAiLimits = data.free_ai_limits;
+        const lim = data.free_ai_limits;
+        if ($('pricing-free-quota-copy')) {
+          $('pricing-free-quota-copy').textContent = `Akses model AI gratis (jatah ${formatNum(lim.daily_requests || 0)} req & ${formatNum(lim.daily_tokens || 0)} token/hari per user, ${formatNum(lim.rpm || 0)} RPM, reset 07:00 WIB)`;
+        }
+      }
+      if (data.free_tools_limits) {
+        state.freeToolsLimits = data.free_tools_limits;
+        const tlim = data.free_tools_limits;
+        if ($('pricing-free-tools-quota-copy')) {
+          if ((tlim.daily_requests || 0) > 0) {
+            $('pricing-free-tools-quota-copy').textContent = `Akses Tools API gratis (jatah ${formatNum(tlim.daily_requests || 0)} req/hari per user, ${formatNum(tlim.rpm || 0)} RPM, reset 07:00 WIB)`;
+          } else {
+            $('pricing-free-tools-quota-copy').textContent = 'Akses Tools API mulai Rp0,5/req via saldo PAYG';
+          }
+        }
+      }
+      if ($('ov-promo-models-copy') && (c.totalModels || 0) > 0) {
+        $('ov-promo-models-copy').textContent = `Akses ${formatNum(c.totalModels)} model AI (GPT, Claude, Gemini, DeepSeek & Image Studio)`;
+      }
+      renderOverviewQuotaMeters(state.userFreeQuota, state.userFreeToolsQuota);
         if ($('kpi-catalog-total')) $('kpi-catalog-total').textContent = formatNum(c.totalModels || 0);
 
         const syncLabel = c.lastSyncedAt
@@ -599,8 +620,16 @@
     }
   }
 
+  function isUncensoredModel(m) {
+    if (!m) return false;
+    if (m.is_uncensored === true || m.capabilities?.isUncensored === true) return true;
+    if (/uncensored/i.test(String(m.id || '')) || /uncensored/i.test(String(m.display_name || ''))) return true;
+    return Array.isArray(m.aliases) && m.aliases.some((a) => /uncensored/i.test(String(a || '')));
+  }
+
   function buildPriceText(m) {
     if (m.pricing?.isFree) return 'FREE (Rp0)';
+    if (m.pricing?.chargeType === 'unknown') return 'Unavailable';
     if (m.pricing?.chargeType === 'per_request' || m.pricing?.chargeType === 'per_second') {
       return `${formatIdr(m.pricing.perRequestIdr)} / req`;
     }
@@ -616,6 +645,7 @@
     const caps = el('div', 'cap-list');
     caps.appendChild(el('span', 'badge', m.category || 'chat'));
     if (m.pricing?.isFree) caps.appendChild(el('span', 'badge badge-free', 'FREE'));
+    if (isUncensoredModel(m)) caps.appendChild(el('span', 'badge badge-warn', 'UNCENSORED'));
     if (m.capabilities?.supportsTools) caps.appendChild(el('span', 'badge badge-accent', 'TOOLS'));
     if (m.capabilities?.supportsVision) caps.appendChild(el('span', 'badge', 'VISION'));
     if (m.capabilities?.supportsReasoning) caps.appendChild(el('span', 'badge', 'REASONING'));
@@ -815,7 +845,8 @@
       image: 0,
       embedding: 0,
       video: 0,
-      free: 0
+      free: 0,
+      uncensored: 0
     };
     for (const m of state.models) {
       if (m.category === 'chat') counts.chat += 1;
@@ -823,6 +854,7 @@
       else if (m.category === 'embedding') counts.embedding += 1;
       else if (m.category === 'video') counts.video += 1;
       if (m.pricing?.isFree) counts.free += 1;
+      if (isUncensoredModel(m)) counts.uncensored += 1;
     }
     if ($('count-cat-all')) $('count-cat-all').textContent = formatNum(counts.all);
     if ($('count-cat-chat')) $('count-cat-chat').textContent = formatNum(counts.chat);
@@ -830,6 +862,7 @@
     if ($('count-cat-embedding')) $('count-cat-embedding').textContent = formatNum(counts.embedding);
     if ($('count-cat-video')) $('count-cat-video').textContent = formatNum(counts.video);
     if ($('count-cat-free')) $('count-cat-free').textContent = formatNum(counts.free);
+    if ($('count-cat-uncensored')) $('count-cat-uncensored').textContent = formatNum(counts.uncensored);
   }
 
   function renderModelsDirectory() {
@@ -849,6 +882,8 @@
     const filtered = state.models.filter((m) => {
       if (catFilter === 'free') {
         if (!m.pricing?.isFree) return false;
+      } else if (catFilter === 'uncensored') {
+        if (!isUncensoredModel(m)) return false;
       } else if (catFilter && m.category !== catFilter) {
         return false;
       }
@@ -919,6 +954,7 @@
       const caps = el('div', 'cap-list');
       caps.appendChild(el('span', 'badge', m.category || 'chat'));
       if (m.pricing?.isFree) caps.appendChild(el('span', 'badge badge-free', 'FREE'));
+      if (isUncensoredModel(m)) caps.appendChild(el('span', 'badge badge-warn', 'UNCENSORED'));
       if (m.capabilities?.supportsTools) caps.appendChild(el('span', 'badge badge-accent', 'TOOLS'));
       if (m.capabilities?.supportsVision) caps.appendChild(el('span', 'badge', 'VISION'));
       if (m.capabilities?.supportsReasoning) caps.appendChild(el('span', 'badge', 'REASONING'));
@@ -931,6 +967,8 @@
       tdIn.className = 'mono small tabular';
       if (m.pricing?.isFree) {
         tdIn.textContent = 'Rp0';
+      } else if (m.pricing?.chargeType === 'unknown') {
+        tdIn.textContent = 'N/A';
       } else if (m.pricing?.chargeType === 'per_request' || m.pricing?.chargeType === 'per_second') {
         tdIn.textContent = `${formatIdr(m.pricing.perRequestIdr)} / req`;
       } else {
@@ -942,6 +980,8 @@
       tdOut.className = 'mono small tabular';
       if (m.pricing?.isFree) {
         tdOut.textContent = 'Rp0';
+      } else if (m.pricing?.chargeType === 'unknown') {
+        tdOut.textContent = 'N/A';
       } else if (m.pricing?.chargeType === 'per_request' || m.pricing?.chargeType === 'per_second') {
         tdOut.textContent = '-';
       } else {
@@ -1012,43 +1052,309 @@
     }
   }
 
+  function formatRelativeTimeId(iso) {
+    if (!iso) return '-';
+    const ts = new Date(iso).getTime();
+    if (!Number.isFinite(ts)) return '-';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return 'baru saja';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m lalu`;
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return `${diffHour}j lalu`;
+    const diffDay = Math.floor(diffHour / 24);
+    return `${diffDay}h lalu`;
+  }
+
+  function formatResetCountdown(iso) {
+    if (!iso) return 'reset 07:00 WIB';
+    const ts = new Date(iso).getTime();
+    if (!Number.isFinite(ts)) return 'reset 07:00 WIB';
+    const diffMin = Math.max(1, Math.ceil((ts - Date.now()) / 60_000));
+    const h = Math.floor(diffMin / 60);
+    const m = diffMin % 60;
+    if (h > 0) return `reset dalam ${h}j ${m}m`;
+    return `reset dalam ${m}m`;
+  }
+
+  function formatPeriodTrend(current, previous) {
+    const cur = Number(current || 0);
+    const prev = Number(previous || 0);
+    if (prev <= 0 && cur <= 0) return { text: '0% vs 30 hari lalu', cls: '' };
+    if (prev <= 0 && cur > 0) return { text: '+100% vs 30 hari lalu', cls: 'is-up' };
+    const pct = Math.round(((cur - prev) / prev) * 100);
+    if (pct > 0) return { text: `+${pct}% vs 30 hari lalu`, cls: 'is-up' };
+    if (pct < 0) return { text: `${pct}% vs 30 hari lalu`, cls: 'is-down' };
+    return { text: '0% vs 30 hari lalu', cls: '' };
+  }
+
+  function getModelBadgeInfo(rawModel) {
+    const raw = String(rawModel || '-').trim();
+    const lower = raw.toLowerCase();
+    if (lower.startsWith('tool:')) {
+      return { glyph: 'T', cls: 'is-tool', label: raw.replace(/^tool:/i, 'tools/') };
+    }
+    if (lower.includes('qwen')) return { glyph: 'Q', cls: 'is-purple', label: raw };
+    if (lower.includes('claude') || lower.includes('anthropic')) return { glyph: 'C', cls: 'is-amber', label: raw };
+    if (lower.includes('gpt') || lower.includes('openai') || /\bo[134]\b/.test(lower)) return { glyph: 'G', cls: 'is-emerald', label: raw };
+    if (lower.includes('mistral')) return { glyph: 'M', cls: 'is-amber', label: raw };
+    if (lower.includes('cohere') || lower.includes('command')) return { glyph: 'C', cls: 'is-purple', label: raw };
+    if (lower.includes('deepseek')) return { glyph: 'D', cls: '', label: raw };
+    if (lower.includes('gemini') || lower.includes('google')) return { glyph: 'G', cls: '', label: raw };
+    const clean = raw.replace(/^[^a-zA-Z0-9]+/, '');
+    return { glyph: (clean[0] || 'A').toUpperCase(), cls: '', label: raw };
+  }
+
   function renderOverviewRecentRows(recent) {
     const tbody = $('overview-recent-tbody');
     if (!tbody) return;
     clearNode(tbody);
-    const slice = (recent || []).slice(0, 5);
+    const slice = (recent || []).slice(0, 8);
     if (!slice.length) {
       const tr = document.createElement('tr');
-      const td = el('td', 'empty-cell', 'Belum ada aktivitas request.');
-      td.colSpan = 4;
+      const td = el('td', 'ov-empty-cell', 'Belum ada aktivitas request.');
+      td.colSpan = 5;
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
     }
     for (const row of slice) {
       const tr = document.createElement('tr');
-      const th = document.createElement('th');
-      th.scope = 'row';
-      th.appendChild(el('code', '', row.canonical_model || row.requested_model || '-'));
-      tr.appendChild(th);
-      tr.appendChild(el('td', 'mono small tabular', formatNum(row.total_tokens || 0)));
-      tr.appendChild(el('td', 'mono small tabular', formatIdr(row.billed_cost_idr || 0)));
+
+      const tdModel = document.createElement('td');
+      const modelWrap = el('div', 'ov-model-cell');
+      const rawModel = row.canonical_model || row.requested_model || row.endpoint || '-';
+      const info = getModelBadgeInfo(rawModel);
+      modelWrap.appendChild(el('span', `ov-model-badge${info.cls ? ` ${info.cls}` : ''}`, info.glyph));
+      const nameSpan = el('span', 'ov-model-name', info.label);
+      nameSpan.title = rawModel;
+      modelWrap.appendChild(nameSpan);
+      tdModel.appendChild(modelWrap);
+      tr.appendChild(tdModel);
+
+      tr.appendChild(el('td', 'is-num mono tabular', formatNum(row.total_tokens || 0)));
+      tr.appendChild(el('td', 'is-num mono tabular', formatIdr(row.billed_cost_idr || 0)));
+
       const tdStatus = document.createElement('td');
-      const ok = row.status_code >= 200 && row.status_code < 400;
-      tdStatus.appendChild(el('span', ok ? 'badge badge-free' : 'badge badge-danger', `HTTP ${row.status_code || 200}`));
+      tdStatus.className = 'is-center';
+      const ok = (row.status_code || 200) >= 200 && (row.status_code || 200) < 400;
+      const dot = el('span', `ov-status-dot${ok ? '' : ' is-err'}`);
+      dot.title = `HTTP ${row.status_code || 200}`;
+      dot.setAttribute('aria-label', `HTTP ${row.status_code || 200}`);
+      tdStatus.appendChild(dot);
       tr.appendChild(tdStatus);
+
+      const tdTime = el('td', 'is-num ov-time-cell tabular', formatRelativeTimeId(row.created_at));
+      if (row.created_at) tdTime.title = new Date(row.created_at).toLocaleString('id-ID');
+      tr.appendChild(tdTime);
+
       tbody.appendChild(tr);
     }
   }
 
-  function syncWalletAndUsageSummary(balanceText, totals = {}, recent = [], hintText = '') {
+  function renderOverviewTopModels(topModels) {
+    const list = $('ov-top-models-list');
+    if (!list) return;
+    clearNode(list);
+    const items = Array.isArray(topModels) ? topModels.slice(0, 5) : [];
+    if (!items.length) {
+      list.appendChild(el('li', 'ov-top-empty', 'Belum ada penggunaan dalam 30 hari terakhir.'));
+      return;
+    }
+    for (const item of items) {
+      const li = el('li', 'ov-top-item');
+      const left = el('div', 'ov-top-item-left');
+      const info = getModelBadgeInfo(item.model);
+      left.appendChild(el('span', `ov-model-badge${info.cls ? ` ${info.cls}` : ''}`, info.glyph));
+      const name = el('span', 'ov-top-item-name', info.label);
+      name.title = `${item.model} (${formatNum(item.requests || 0)} req)`;
+      left.appendChild(name);
+      li.appendChild(left);
+      li.appendChild(el('span', 'ov-top-item-val mono tabular', formatIdr(item.billed_idr || 0)));
+      list.appendChild(li);
+    }
+  }
+
+  function renderOverviewKeyPreview() {
+    const preview = $('ov-key-preview');
+    if (!preview) return;
+    const keys = Array.isArray(state.userKeys) ? state.userKeys : [];
+    const activeKey = keys.find((k) => k.active) || keys[0];
+    if (activeKey?.key_prefix) {
+      preview.textContent = activeKey.key_prefix;
+      return;
+    }
+    if (state.apiKey) {
+      const s = String(state.apiKey);
+      preview.textContent = s.length > 14 ? `${s.slice(0, 12)}...${s.slice(-4)}` : s;
+      return;
+    }
+    preview.textContent = 'Belum ada API key';
+  }
+
+  function renderOverviewQuotaMeters(freeQuota, freeToolsQuota) {
+    const aiBar = $('ov-ai-bar');
+    const aiTrack = $('ov-ai-track');
+    const aiUsage = $('ov-ai-usage-text');
+    const aiPct = $('ov-ai-pct');
+    const aiReset = $('ov-ai-reset');
+
+    if (aiBar && aiUsage && aiPct) {
+      const fq = freeQuota;
+      if (fq) {
+        if (fq.unlimited) {
+          aiBar.style.width = '100%';
+          aiBar.className = 'ov-progress-fill is-emerald';
+          if (aiTrack) aiTrack.setAttribute('aria-valuenow', '100');
+          aiUsage.textContent = `Unlimited · ${formatNum(fq.requests_used || 0)} req hari ini`;
+          aiPct.textContent = 'UNL';
+          if (aiReset) aiReset.textContent = 'tanpa batas';
+        } else {
+          const reqLimit = Number(fq.requests_limit || 0);
+          const tokLimit = Number(fq.tokens_limit || 0);
+          const reqUsed = Number(fq.requests_used || 0);
+          const tokUsed = Number(fq.tokens_used || 0);
+          const reqRatio = reqLimit > 0 ? reqUsed / reqLimit : 0;
+          const tokRatio = tokLimit > 0 ? tokUsed / tokLimit : 0;
+          const pct = Math.min(100, Math.round(Math.max(reqRatio, tokRatio) * 100));
+          aiBar.style.width = `${pct}%`;
+          aiBar.className = `ov-progress-fill ${pct >= 95 ? 'is-danger' : pct >= 75 ? 'is-warn' : 'is-emerald'}`;
+          if (aiTrack) aiTrack.setAttribute('aria-valuenow', String(pct));
+          const reqStr = reqLimit > 0 ? `${formatNum(reqUsed)} / ${formatNum(reqLimit)} req` : `${formatNum(reqUsed)} req`;
+          const tokStr = tokLimit > 0 ? `${formatNum(tokUsed)} / ${formatNum(tokLimit)} token` : `${formatNum(tokUsed)} token`;
+          aiUsage.textContent = `${reqStr} · ${tokStr}`;
+          aiPct.textContent = `${pct}%`;
+          if (aiReset) aiReset.textContent = formatResetCountdown(fq.resets_at);
+        }
+      } else if (state.freeAiLimits) {
+        const lim = state.freeAiLimits;
+        aiBar.style.width = '0%';
+        aiUsage.textContent = `0 / ${formatNum(lim.daily_requests || 0)} req · 0 / ${formatNum(lim.daily_tokens || 0)} token`;
+        aiPct.textContent = '0%';
+        if (aiReset) aiReset.textContent = 'reset 07:00 WIB';
+      }
+    }
+
+    const tBar = $('ov-tools-bar');
+    const tTrack = $('ov-tools-track');
+    const tUsage = $('ov-tools-usage-text');
+    const tPct = $('ov-tools-pct');
+    const tReset = $('ov-tools-reset');
+
+    if (tBar && tUsage && tPct) {
+      const ftq = freeToolsQuota;
+      if (ftq) {
+        if (ftq.unlimited) {
+          tBar.style.width = '100%';
+          tBar.className = 'ov-progress-fill is-sky';
+          if (tTrack) tTrack.setAttribute('aria-valuenow', '100');
+          tUsage.textContent = `Unlimited · ${formatNum(ftq.requests_used || 0)} req hari ini`;
+          tPct.textContent = 'UNL';
+          if (tReset) tReset.textContent = 'tanpa batas';
+        } else if ((ftq.requests_limit || 0) > 0) {
+          const tLimit = Number(ftq.requests_limit);
+          const tUsed = Number(ftq.requests_used || 0);
+          const pct = Math.min(100, Math.round((tUsed / tLimit) * 100));
+          tBar.style.width = `${pct}%`;
+          tBar.className = `ov-progress-fill ${pct >= 95 ? 'is-danger' : pct >= 75 ? 'is-warn' : 'is-sky'}`;
+          if (tTrack) tTrack.setAttribute('aria-valuenow', String(pct));
+          tUsage.textContent = `${formatNum(tUsed)} / ${formatNum(tLimit)} req hari ini`;
+          tPct.textContent = `${pct}%`;
+          if (tReset) {
+            const rpmStr = ftq.rpm_limit ? `${formatNum(ftq.rpm_limit)} RPM · ` : '';
+            tReset.textContent = `${rpmStr}${formatResetCountdown(ftq.resets_at)}`;
+          }
+        } else {
+          tBar.style.width = '0%';
+          tBar.className = 'ov-progress-fill is-sky';
+          if (tTrack) tTrack.setAttribute('aria-valuenow', '0');
+          tUsage.textContent = 'Nonaktif (menggunakan saldo PAYG)';
+          tPct.textContent = 'PAYG';
+          if (tReset) tReset.textContent = 'tarif per request';
+        }
+      } else if (state.freeToolsLimits) {
+        const tlim = state.freeToolsLimits;
+        tBar.style.width = '0%';
+        tUsage.textContent = `0 / ${formatNum(tlim.daily_requests || 0)} req hari ini`;
+        tPct.textContent = '0%';
+        if (tReset) tReset.textContent = `${formatNum(tlim.rpm || 0)} RPM · reset 07:00 WIB`;
+      }
+    }
+  }
+
+  function syncWalletAndUsageSummary(
+    balanceText,
+    totals = {},
+    recent = [],
+    hintText = '',
+    freeQuota = null,
+    freeToolsQuota = null,
+    overview = null
+  ) {
     state.userRecentUsage = Array.isArray(recent) ? recent : [];
     state.userTotals = totals || {};
+    state.userFreeQuota = freeQuota || null;
+    state.userFreeToolsQuota = freeToolsQuota || null;
+    state.userOverview = overview || null;
+
+    const ov = overview || {};
+    const isUnlimited = balanceText === 'UNLIMITED';
+    const numericBal = state.currentUser ? Number(state.currentUser.balance_idr || 0) : 0;
+
     if ($('kpi-user-balance')) $('kpi-user-balance').textContent = balanceText;
-    if ($('kpi-user-usage')) {
-      $('kpi-user-usage').textContent = `${formatNum(totals.total_requests || 0)} req · ${formatNum(totals.total_tokens || 0)} tok`;
+    if ($('kpi-balance-sub')) {
+      if (isUnlimited) {
+        $('kpi-balance-sub').textContent = 'Akses penuh tanpa batas saldo';
+      } else if (numericBal > 0 || (balanceText !== 'Rp0' && balanceText !== 'Not Connected' && balanceText !== 'Invalid Key')) {
+        $('kpi-balance-sub').textContent = 'Saldo IDR siap dipakai kapan saja';
+      } else {
+        $('kpi-balance-sub').textContent = 'Top up untuk mulai memakai model berbayar';
+      }
     }
-    if ($('kpi-user-total-billed')) $('kpi-user-total-billed').textContent = formatIdr(totals.total_billed_idr || 0);
+
+    if ($('kpi-spend-30d')) $('kpi-spend-30d').textContent = formatIdr(ov.spend_30d_idr ?? totals.total_billed_idr ?? 0);
+    if ($('kpi-spend-30d-trend')) {
+      const tr = formatPeriodTrend(ov.spend_30d_idr || 0, ov.prev_spend_30d_idr || 0);
+      $('kpi-spend-30d-trend').textContent = tr.text;
+      $('kpi-spend-30d-trend').className = `ov-kpi-trend tabular${tr.cls ? ` ${tr.cls}` : ''}`;
+    }
+
+    if ($('kpi-requests-30d')) $('kpi-requests-30d').textContent = formatNum(ov.requests_30d ?? totals.total_requests ?? 0);
+    if ($('kpi-tokens-30d')) $('kpi-tokens-30d').textContent = `${formatNum(ov.tokens_30d ?? totals.total_tokens ?? 0)} tokens`;
+    if ($('kpi-requests-30d-trend')) {
+      const tr = formatPeriodTrend(ov.requests_30d || 0, ov.prev_requests_30d || 0);
+      $('kpi-requests-30d-trend').textContent = tr.text;
+      $('kpi-requests-30d-trend').className = `ov-kpi-trend tabular${tr.cls ? ` ${tr.cls}` : ''}`;
+    }
+
+    if ($('kpi-avg-spend-7d')) $('kpi-avg-spend-7d').textContent = formatIdr(ov.avg_spend_day_7d_idr || 0);
+    if ($('kpi-avg-spend-meta')) $('kpi-avg-spend-meta').textContent = `Akumulasi: ${formatIdr(totals.total_billed_idr || 0)}`;
+
+    if ($('ov-tier-badge')) {
+      const badge = $('ov-tier-badge');
+      if (isUnlimited) {
+        badge.textContent = 'UNLIMITED';
+        badge.className = 'ov-pill-badge is-accent';
+      } else if (numericBal > 0) {
+        badge.textContent = 'PAYG';
+        badge.className = 'ov-pill-badge is-accent';
+      } else {
+        badge.textContent = 'FREE TIER';
+        badge.className = 'ov-pill-badge is-emerald';
+      }
+    }
+
+    if ($('ov-payg-month')) $('ov-payg-month').textContent = formatIdr(ov.spend_month_idr || 0);
+    if ($('ov-payg-wallet')) $('ov-payg-wallet').textContent = `Dompet: ${balanceText}`;
+    if ($('ov-payg-since') && ov.month_start_iso) {
+      const mDate = new Date(ov.month_start_iso);
+      $('ov-payg-since').textContent = `sejak ${mDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    }
+
+    renderOverviewQuotaMeters(freeQuota, freeToolsQuota);
+    renderOverviewTopModels(ov.top_models_30d || []);
+    renderOverviewKeyPreview();
+
     if ($('wallet-balance-val')) $('wallet-balance-val').textContent = balanceText;
     if ($('wallet-billed-val')) $('wallet-billed-val').textContent = formatIdr(totals.total_billed_idr || 0);
     if ($('wallet-requests-val')) $('wallet-requests-val').textContent = formatNum(totals.total_requests || 0);
@@ -1073,7 +1379,10 @@
               balText,
               totals,
               recent,
-              `Account: ${state.currentUser.email} · Total billed: ${formatIdr(totals.total_billed_idr || 0)}`
+              `Account: ${state.currentUser.email} · Total billed: ${formatIdr(totals.total_billed_idr || 0)}`,
+              uData.free_quota || null,
+              uData.free_tools_quota || null,
+              uData.overview || null
             );
             renderUsageRows(tbody, recent, 'Belum ada request dari API key akun Anda.');
             updateAuthButton();
@@ -1120,7 +1429,10 @@
           balText,
           totals,
           recent,
-          `${key.name} (${key.key_prefix}) · Total billed: ${formatIdr(totals.total_billed_idr)}`
+          `${key.name} (${key.key_prefix}) · Total billed: ${formatIdr(totals.total_billed_idr)}`,
+          data.free_quota || null,
+          data.free_tools_quota || null,
+          data.overview || null
         );
       }
 
@@ -1525,6 +1837,12 @@
         $('edit-user-id').value = u.id;
         $('edit-user-label').textContent = `${u.name} (${u.email}) Saldo: ${formatIdr(u.balance_idr)}`;
         $('edit-user-add-balance').value = 0;
+        if ($('edit-user-free-ai-limit')) {
+          $('edit-user-free-ai-limit').value = u.free_daily_request_limit !== null && u.free_daily_request_limit !== undefined ? String(u.free_daily_request_limit) : '';
+        }
+        if ($('edit-user-free-tools-limit')) {
+          $('edit-user-free-tools-limit').value = u.free_tools_daily_request_limit !== null && u.free_tools_daily_request_limit !== undefined ? String(u.free_tools_daily_request_limit) : '';
+        }
         $('edit-user-unlimited').checked = Boolean(u.unlimited);
         $('edit-user-active').checked = Boolean(u.active);
         $('edit-user-dialog').showModal();
@@ -3744,10 +4062,19 @@
         const latencyMs = Math.round(performance.now() - started);
         const contentType = String(res.headers.get('content-type') || '').toLowerCase();
         const gwCost = res.headers.get('x-shiroko-cost-idr');
+        const gwBillingMode = res.headers.get('x-shiroko-billing-mode');
+        const gwFreeRem = res.headers.get('x-freetools-requests-remaining');
+        const gwFreeLim = res.headers.get('x-freetools-requests-limit');
         const gwGenId = res.headers.get('x-shiroko-generation-id') || '-';
 
         latencyBadge.textContent = `${latencyMs}ms`;
-        costBadge.textContent = gwCost !== null ? formatIdr(Number(gwCost)) : getToolCostLabel(tool);
+        if (gwBillingMode === 'free_tools_quota') {
+          costBadge.textContent = gwFreeRem !== null && gwFreeLim !== null
+            ? `Rp0 (Gratis ${gwFreeRem}/${gwFreeLim})`
+            : 'Rp0 (Kuota Gratis)';
+        } else {
+          costBadge.textContent = gwCost !== null ? formatIdr(Number(gwCost)) : getToolCostLabel(tool);
+        }
         statusBadge.textContent = String(res.status);
         statusBadge.className = `tool-badge ${res.ok ? 'tool-badge-post' : 'tool-badge-danger'}`;
 
@@ -3856,43 +4183,55 @@
         `  -d '{"model":"gpt-6-luna","messages":[{"role":"user","content":"Halo!"}]}'`;
     }
 
-    // Console ApiInfoPanel endpoints
+    if ($('ov-quickstart-code')) {
+      const ovSnippet =
+        `curl ${baseUrl}/chat/completions \\\n` +
+        `  -H "Authorization: Bearer $SHIROKO_API_KEY" \\\n` +
+        `  -H "Content-Type: application/json" \\\n` +
+        `  -d '{"model":"qwen/qwen3.8-omni-flash:free",\n` +
+        `       "messages":[{"role":"user",\n` +
+        `       "content":"Halo!"}]}'`;
+      $('ov-quickstart-code').textContent = ovSnippet;
+    }
+
+    // Console ApiInfoPanel endpoints (optional legacy container)
     const epList = $('console-endpoints-list');
-    clearNode(epList);
-    const endpoints = [
-      ['CHAT COMPLETIONS', `${baseUrl}/chat/completions`],
-      ['TEXT COMPLETIONS', `${baseUrl}/completions`],
-      ['RESPONSES API', `${baseUrl}/responses`],
-      ['ANTHROPIC MESSAGES', `${baseUrl}/messages`],
-      ['IMAGE GENERATIONS', `${baseUrl}/images/generations`],
-      ['IMAGE EDITS', `${baseUrl}/images/edits`],
-      ['AUDIO SPEECH', `${baseUrl}/audio/speech`],
-      ['MODELS CATALOG', `${baseUrl}/models`],
-      ['TOOLS CATALOG', `${baseUrl}/tools`],
-      ['AUTO DOWNLOADER', `${baseUrl}/tools/dl?url=...`],
-      ['MAKER BRAT', `${baseUrl}/tools/maker/brat?text=...`],
-      ['REMOVEBG', `${baseUrl}/tools/removebg`],
-      ['STALKER API', `${baseUrl}/tools/stalk/github?username=...`],
-      ['ANIME API', `${baseUrl}/tools/anime/search?q=...`],
-      ['QURAN & TTS', `${baseUrl}/tools/quran?surah=2:255`],
-      ['NET & DEV TOOLS', `${baseUrl}/tools/net/dns?domain=...`],
-      ['OPENROUTER KEY', `${baseUrl}/auth/key`],
-      ['OPENROUTER CREDITS', `${baseUrl}/credits`],
-      ['GENERATION LOOKUP', `${baseUrl}/generation?id=gen_...`],
-      ['OPENAPI SPEC', `${origin}/openapi.json`]
-    ];
-    for (const [label, url] of endpoints) {
-      const row = el('div', 'copy-row');
-      const left = el('span', '', '');
-      left.appendChild(el('span', 'badge badge-accent', label));
-      left.appendChild(document.createTextNode(' '));
-      left.appendChild(el('code', '', url));
-      const cbtn = el('button', 'btn btn-sm', 'COPY');
-      cbtn.type = 'button';
-      cbtn.addEventListener('click', () => copyText(url, `${label} URL disalin.`));
-      row.appendChild(left);
-      row.appendChild(cbtn);
-      epList.appendChild(row);
+    if (epList) {
+      clearNode(epList);
+      const endpoints = [
+        ['CHAT COMPLETIONS', `${baseUrl}/chat/completions`],
+        ['TEXT COMPLETIONS', `${baseUrl}/completions`],
+        ['RESPONSES API', `${baseUrl}/responses`],
+        ['ANTHROPIC MESSAGES', `${baseUrl}/messages`],
+        ['IMAGE GENERATIONS', `${baseUrl}/images/generations`],
+        ['IMAGE EDITS', `${baseUrl}/images/edits`],
+        ['AUDIO SPEECH', `${baseUrl}/audio/speech`],
+        ['MODELS CATALOG', `${baseUrl}/models`],
+        ['TOOLS CATALOG', `${baseUrl}/tools`],
+        ['AUTO DOWNLOADER', `${baseUrl}/tools/dl?url=...`],
+        ['MAKER BRAT', `${baseUrl}/tools/maker/brat?text=...`],
+        ['REMOVEBG', `${baseUrl}/tools/removebg`],
+        ['STALKER API', `${baseUrl}/tools/stalk/github?username=...`],
+        ['ANIME API', `${baseUrl}/tools/anime/search?q=...`],
+        ['QURAN & TTS', `${baseUrl}/tools/quran?surah=2:255`],
+        ['NET & DEV TOOLS', `${baseUrl}/tools/net/dns?domain=...`],
+        ['OPENROUTER KEY', `${baseUrl}/auth/key`],
+        ['OPENROUTER CREDITS', `${baseUrl}/credits`],
+        ['GENERATION LOOKUP', `${baseUrl}/generation?id=gen_...`],
+        ['OPENAPI SPEC', `${origin}/openapi.json`]
+      ];
+      for (const [label, url] of endpoints) {
+        const row = el('div', 'copy-row');
+        const left = el('div', 'copy-row-meta');
+        left.appendChild(el('span', 'badge badge-accent', label));
+        left.appendChild(el('code', '', url));
+        const cbtn = el('button', 'btn btn-sm', 'COPY');
+        cbtn.type = 'button';
+        cbtn.addEventListener('click', () => copyText(url, `${label} URL disalin.`));
+        row.appendChild(left);
+        row.appendChild(cbtn);
+        epList.appendChild(row);
+      }
     }
 
     if ($('doc-base-v1')) $('doc-base-v1').textContent = baseUrl;
@@ -4297,6 +4636,10 @@
     if (!tbody || !hint) return;
 
     if (!state.currentUser) {
+      state.userKeys = [];
+      state.userKeysCount = 0;
+      if ($('kpi-user-keys-count')) $('kpi-user-keys-count').textContent = '0 aktif';
+      renderOverviewKeyPreview();
       clearNode(tbody);
       const tr = document.createElement('tr');
       const td = el('td', 'empty-cell', 'Sign in dengan Google untuk membuat dan mengelola API Keys pribadi.');
@@ -4312,8 +4655,11 @@
       if (!res.ok) return;
       const data = await res.json();
       const keys = Array.isArray(data.keys) ? data.keys : [];
+      state.userKeys = keys;
       state.userKeysCount = keys.length;
-      if ($('kpi-user-keys-count')) $('kpi-user-keys-count').textContent = formatNum(keys.filter((k) => k.active).length);
+      const activeKeyCount = keys.filter((k) => k.active).length;
+      if ($('kpi-user-keys-count')) $('kpi-user-keys-count').textContent = `${formatNum(activeKeyCount)} aktif`;
+      renderOverviewKeyPreview();
       hint.textContent = `${keys.length} API key dimiliki · Saldo Wallet: ${data.user_unlimited ? 'UNLIMITED' : formatIdr(data.user_balance_idr)}`;
 
       clearNode(tbody);
@@ -4873,6 +5219,14 @@
       };
       const addBal = Number($('edit-user-add-balance').value || 0);
       if (addBal !== 0) payload.add_balance_idr = addBal;
+      if ($('edit-user-free-ai-limit')) {
+        const rawAiLim = $('edit-user-free-ai-limit').value.trim();
+        payload.free_daily_request_limit = rawAiLim === '' ? null : Number(rawAiLim);
+      }
+      if ($('edit-user-free-tools-limit')) {
+        const rawToolsLim = $('edit-user-free-tools-limit').value.trim();
+        payload.free_tools_daily_request_limit = rawToolsLim === '' ? null : Number(rawToolsLim);
+      }
 
       const res = await apiFetch(`/admin/users/${encodeURIComponent(id)}`, {
         method: 'PATCH',
@@ -4903,8 +5257,15 @@
     setupAuthAndAdminDialogs();
     setupAccountAuthAndUserConsole();
     setupWalletTopup();
+    $('btn-ov-copy-curl')?.addEventListener('click', () => {
+      copyText($('ov-quickstart-code')?.textContent || '', 'Perintah cURL disalin ke clipboard.');
+    });
     setupFiltersAndDocsActions();
-    populateDynamicSnippets();
+    try {
+      populateDynamicSnippets();
+    } catch (err) {
+      console.error('populateDynamicSnippets error:', err);
+    }
     updateAuthButton();
 
     await Promise.all([loadHealth(), loadAuthConfig(), loadAccountSession()]);

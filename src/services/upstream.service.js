@@ -8,6 +8,11 @@ const { findImageHubModel, computeImageHubPricing, generateImageHub } = require(
 const { deductBalance, logUsage } = require('../db/database');
 const { sendGatewayError, assertModelBalance } = require('../middlewares/auth.middleware');
 const { canAffordModel, acquireBudgetSlot } = require('./balance-guard.service');
+const {
+    acquireFreeQuotaSlot,
+    getFreeQuotaStatus,
+    setFreeQuotaHeaders
+} = require('./free-quota.service');
 
 const KEY_COOLDOWN_MS = 30_000;
 const keyCursors = new Map();
@@ -43,6 +48,9 @@ function getKeysForAttempt(attempt, config) {
     if (attempt.provider === 'unorouter') {
         return { poolName: 'unorouter', keys: config.unoRouterKeys };
     }
+    if (attempt.provider === 'xkiro') {
+        return { poolName: 'xkiro', keys: config.xkiroKeys };
+    }
     const tier = String(attempt.keyTier || '').toLowerCase();
     if (tier === 'cheap' && config.tokenMurahCheapKeys.length) {
         return { poolName: 'tokenmurah-cheap', keys: config.tokenMurahCheapKeys };
@@ -57,11 +65,12 @@ function normalizeRouteAlias(raw) {
     const val = String(raw || '').trim().toLowerCase();
     if (val === 'primary' || val === 'unorouter') return 'unorouter';
     if (val === 'failover' || val === 'secondary' || val === 'tokenmurah') return 'tokenmurah';
+    if (val === 'xkiro') return 'xkiro';
     return '';
 }
 
 function buildProviderAttemptOrder(resolvedModel, preferredProvider = null, config = getConfig(), providerPrefs = null) {
-    const defaultOrder = ['unorouter', 'tokenmurah'];
+    const defaultOrder = ['unorouter', 'tokenmurah', 'xkiro'];
     let order = [...defaultOrder];
 
     const prefOrder = Array.isArray(providerPrefs?.order)
@@ -80,6 +89,8 @@ function buildProviderAttemptOrder(resolvedModel, preferredProvider = null, conf
         order = ['tokenmurah', ...order.filter(p => p !== 'tokenmurah')];
     } else if (pref === 'unorouter') {
         order = ['unorouter', ...order.filter(p => p !== 'unorouter')];
+    } else if (pref === 'xkiro') {
+        order = ['xkiro', ...order.filter(p => p !== 'xkiro')];
     }
 
     if (Array.isArray(providerPrefs?.ignore) && providerPrefs.ignore.length) {
@@ -108,13 +119,35 @@ function buildProviderAttemptOrder(resolvedModel, preferredProvider = null, conf
             const hasTmKeys = config.tokenMurahRegularKeys.length || config.tokenMurahCheapKeys.length;
             if (!hasTmKeys) continue;
             const info = resolvedModel?.providers?.tokenmurah;
+            if (!info) continue;
+            const targets = Array.isArray(info.targets) && info.targets.length
+                ? info.targets
+                : (info.id ? [info] : []);
+            for (const target of targets) {
+                if (!target?.id) continue;
+                const tier = String(target.keyTier || 'performance').toLowerCase();
+                if (tier === 'cheap' && /^c\//i.test(target.id) && !config.tokenMurahCheapKeys.length) {
+                    continue;
+                }
+                attempts.push({
+                    provider: 'tokenmurah',
+                    upstreamModelId: target.id,
+                    baseUrl: config.tokenMurahBaseUrl,
+                    origin: config.tokenMurahOrigin,
+                    keyTier: tier,
+                    targetPricing: target.pricing || null
+                });
+            }
+        } else if (provider === 'xkiro') {
+            if (!config.xkiroKeys.length) continue;
+            const info = resolvedModel?.providers?.xkiro;
             if (!info?.id) continue;
             attempts.push({
-                provider: 'tokenmurah',
+                provider: 'xkiro',
                 upstreamModelId: info.id,
-                baseUrl: config.tokenMurahBaseUrl,
-                origin: config.tokenMurahOrigin,
-                keyTier: info.keyTier || 'performance'
+                baseUrl: config.xkiroBaseUrl,
+                origin: config.xkiroOrigin,
+                keyTier: null
             });
         }
     }
@@ -190,7 +223,11 @@ function validateModelBillable(resolvedModel, requestedModel, req, config = getC
             return { ok: true };
         }
         const stats = getCatalogState()?.stats || {};
-        if (Number(stats.unorouterCount || 0) === 0 && Number(stats.tokenmurahCount || 0) === 0) {
+        if (
+            Number(stats.unorouterCount || 0) === 0 &&
+            Number(stats.tokenmurahCount || 0) === 0 &&
+            Number(stats.xkiroCount || 0) === 0
+        ) {
             return {
                 ok: false,
                 status: 503,
@@ -335,6 +372,7 @@ function recordBillingAndLog({
             : calculateRequestCost({
                 modelEntry: resolvedModel,
                 providerUsed: attempt?.provider,
+                providerPricingOverride: attempt?.targetPricing || null,
                 usage,
                 count,
                 config
@@ -363,6 +401,7 @@ function recordBillingAndLog({
         totalTokens: usage.total_tokens,
         upstreamCostIdr,
         billedCostIdr,
+        isFree: Boolean(resolvedModel?.pricing?.isFree),
         statusCode,
         latencyMs,
         errorMessage
@@ -373,8 +412,8 @@ function recordBillingAndLog({
 
 function sanitizeErrorMessage(msg) {
     return String(msg || 'Upstream request failed')
-        .replace(/https?:\/\/(?:api\.)?(?:unorouter\.com|tokenmurah\.net)[^\s]*/gi, '[upstream]')
-        .replace(/\b(?:unorouter|tokenmurah)\b/gi, 'upstream provider')
+        .replace(/https?:\/\/(?:api\.)?(?:unorouter\.com|tokenmurah\.net|xkiro\.com)[^\s]*/gi, '[upstream]')
+        .replace(/\b(?:unorouter|tokenmurah|xkiro)\b/gi, 'upstream provider')
         .slice(0, 400);
 }
 
@@ -520,6 +559,7 @@ async function proxyOpenAIEndpoint({
     let lastErrorMessage = 'All upstream providers failed.';
     let lastAttempt = attempts[0];
     let balanceBlocked = null;
+    let freeQuotaBlocked = null;
     const promptChars = estimatePromptChars(req.body);
     const basePayload = stripGatewayFields(req.body);
     if (!req.apiKeyRecord?.unlimited && basePayload.n !== undefined) {
@@ -540,6 +580,29 @@ async function proxyOpenAIEndpoint({
         });
     }
 
+    let freeSlot = null;
+    if (primaryResolved?.pricing?.isFree) {
+        const slotCheck = acquireFreeQuotaSlot(req.apiKeyRecord, {
+            estimatedPromptTokens: Math.ceil(promptChars / 4),
+            config
+        });
+        if (!slotCheck.ok) {
+            if (slotCheck.retryAfterSec) res.setHeader('Retry-After', String(slotCheck.retryAfterSec));
+            setFreeQuotaHeaders(res, slotCheck.quotaStatus);
+            return sendGatewayError(req, res, slotCheck.status || 429, {
+                message: slotCheck.message,
+                type: 'rate_limit_error',
+                code: slotCheck.code
+            });
+        }
+        freeSlot = slotCheck;
+        if (!freeSlot.unlimited && Number.isFinite(freeSlot.remainingTokens) && limitRes.targetField) {
+            const curCap = Number(basePayload[limitRes.targetField] || limitRes.maxOutputTokens || config.defaultMaxOutputTokens);
+            const safeCap = Math.min(curCap, Math.max(64, freeSlot.remainingTokens));
+            basePayload[limitRes.targetField] = safeCap;
+        }
+    }
+
     const estWorstCaseCost = estimateWorstCaseCostIdr({
         resolvedModel: primaryResolved,
         providerUsed: attempts[0]?.provider,
@@ -554,6 +617,7 @@ async function proxyOpenAIEndpoint({
         requirePositive: !primaryResolved?.pricing?.isFree
     });
     if (!budgetSlot.ok) {
+        if (freeSlot) freeSlot.release();
         const msg = budgetSlot.status === 402 && limitRes.maxOutputTokens > 0
             ? `${budgetSlot.message} Reduce max_tokens or top up your account.`
             : budgetSlot.message;
@@ -570,6 +634,22 @@ async function proxyOpenAIEndpoint({
         const attempt = attempts[i];
         lastAttempt = attempt;
         const resolvedModel = attempt.resolvedModel;
+
+        if (resolvedModel?.pricing?.isFree && !freeSlot) {
+            const slotCheck = acquireFreeQuotaSlot(req.apiKeyRecord, {
+                estimatedPromptTokens: Math.ceil(promptChars / 4),
+                config
+            });
+            if (!slotCheck.ok) {
+                freeQuotaBlocked = slotCheck;
+                continue;
+            }
+            freeSlot = slotCheck;
+            if (!freeSlot.unlimited && Number.isFinite(freeSlot.remainingTokens) && limitRes.targetField) {
+                const curCap = Number(basePayload[limitRes.targetField] || limitRes.maxOutputTokens || config.defaultMaxOutputTokens);
+                basePayload[limitRes.targetField] = Math.min(curCap, Math.max(64, freeSlot.remainingTokens));
+            }
+        }
 
         const attemptEstCost = estimateWorstCaseCostIdr({
             resolvedModel,
@@ -685,6 +765,9 @@ async function proxyOpenAIEndpoint({
                     res.setHeader('Connection', 'keep-alive');
                     res.setHeader('X-Accel-Buffering', 'no');
                     setGatewayHeaders(res, attempt, fallbackUsed, null, requestId);
+                    if (resolvedModel?.pricing?.isFree && freeSlot?.status) {
+                        setFreeQuotaHeaders(res, freeSlot.status);
+                    }
                     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
                     const decoder = new TextDecoder();
@@ -834,6 +917,13 @@ async function proxyOpenAIEndpoint({
                 });
 
                 setGatewayHeaders(res, attempt, fallbackUsed, billedCostIdr, requestId);
+                if (freeSlot) {
+                    freeSlot.release();
+                    freeSlot = null;
+                }
+                if (resolvedModel?.pricing?.isFree) {
+                    setFreeQuotaHeaders(res, getFreeQuotaStatus(req.apiKeyRecord, config));
+                }
                 return res.status(200).json(parsed);
             } catch (err) {
                 if (isStream) res.off('close', onClientClose);
@@ -847,6 +937,16 @@ async function proxyOpenAIEndpoint({
                 }
             }
         }
+    }
+
+    if (freeQuotaBlocked) {
+        if (freeQuotaBlocked.retryAfterSec) res.setHeader('Retry-After', String(freeQuotaBlocked.retryAfterSec));
+        setFreeQuotaHeaders(res, freeQuotaBlocked.quotaStatus);
+        return sendGatewayError(req, res, freeQuotaBlocked.status || 429, {
+            message: freeQuotaBlocked.message,
+            type: 'rate_limit_error',
+            code: freeQuotaBlocked.code
+        });
     }
 
     if (balanceBlocked) {
@@ -878,6 +978,7 @@ async function proxyOpenAIEndpoint({
         code: `upstream_${lastStatus}`
     });
     } finally {
+        if (freeSlot) freeSlot.release();
         budgetSlot.release();
     }
 }
@@ -1227,7 +1328,7 @@ async function extractImageFromPayload(data, timeoutMs = 30000) {
 
 async function generateImageAttempt(attempt, apiKey, body, timeoutMs, config = getConfig(), maxN = 4) {
     const modelId = attempt.upstreamModelId;
-    const isMultimodal = /(gpt-4o-image|gemini-.*image|gemini-nano-banana)/i.test(modelId);
+    const isMultimodal = /(gpt-4o-image|gemini-.*image|gemini-nano-banana|nano-banana)/i.test(modelId);
     const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
     const n = Math.min(maxN, Math.max(1, Math.floor(Number(body.n || 1)) || 1));
 
@@ -1374,7 +1475,11 @@ async function proxyImagesGenerations(req, res) {
     }
 
     const hubMatch = findImageHubModel(requestedModel);
-    if (hubMatch) {
+    const hasCloudImageProvider = Boolean(
+        (primaryResolved?.providers?.unorouter?.id && config.unoRouterKeys.length) ||
+        (primaryResolved?.providers?.tokenmurah?.id && (config.tokenMurahRegularKeys.length || config.tokenMurahCheapKeys.length))
+    );
+    if (hubMatch && !hasCloudImageProvider) {
         const hubPricing = primaryResolved?.pricing || computeImageHubPricing(hubMatch, config);
         const requestedN = Math.min(4, Math.max(1, Number(req.body?.n || 1)));
 
@@ -1628,6 +1733,53 @@ async function proxyImagesGenerations(req, res) {
             type: 'insufficient_quota',
             code: balanceBlocked.code
         });
+    }
+
+    if (hubMatch && hasCloudImageProvider) {
+        try {
+            const hubResult = await generateImageHub({
+                modelId: hubMatch.id,
+                prompt,
+                negativePrompt: req.body?.negative_prompt || '',
+                size: req.body?.size || '1024x1536',
+                steps: req.body?.steps || null,
+                cfgScale: req.body?.cfg_scale || null,
+                n: requestedN,
+                config
+            });
+            const hubAttempt = {
+                provider: hubResult.provider || 'image_hub',
+                requestedModel,
+                resolvedModel: primaryResolved,
+                upstreamModelId: hubMatch.id
+            };
+            const { billedCostIdr } = recordBillingAndLog({
+                requestId,
+                apiKeyRecord: req.apiKeyRecord,
+                endpoint: '/v1/images/generations',
+                requestedModel,
+                resolvedModel: primaryResolved,
+                attempt: hubAttempt,
+                fallbackUsed: true,
+                stream: false,
+                usage: normalizeUsage(null),
+                count: Math.max(1, hubResult.items.length),
+                statusCode: 200,
+                latencyMs: Date.now() - startTime
+            });
+            setGatewayHeaders(res, hubAttempt, true, billedCostIdr, requestId);
+            const data = hubResult.items.map(item => (
+                req.body?.response_format === 'url' && item.url
+                    ? { url: item.url }
+                    : { b64_json: item.b64_json }
+            ));
+            return res.status(200).json({
+                created: Math.floor(Date.now() / 1000),
+                data
+            });
+        } catch (hubErr) {
+            lastErrorMessage = sanitizeErrorMessage(hubErr.message || lastErrorMessage);
+        }
     }
 
     recordBillingAndLog({

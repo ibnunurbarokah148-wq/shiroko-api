@@ -46,6 +46,7 @@ test('Batch 3: Anime, Network, Dev/Crypto, Al-Quran, Free TTS & Real QR Scanner 
         PORT: '0',
         ADMIN_SECRET: 'batch3-admin-secret',
         TOOL_PRICE_IDR: '0',
+        FREE_TOOLS_DAILY_REQUEST_LIMIT: '0',
         RATE_LIMIT_PER_KEY_RPM: '240',
         DB_PATH: dbPath
     });

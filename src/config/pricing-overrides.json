@@ -1,1 +1,11 @@
-{}
+{
+  "gpt-image-2.6-flare": {
+    "per_request_idr": 750
+  },
+  "gpt-image-2.6-sunburst": {
+    "per_request_idr": 750
+  },
+  "sora-2": {
+    "per_request_idr": 2500
+  }
+}

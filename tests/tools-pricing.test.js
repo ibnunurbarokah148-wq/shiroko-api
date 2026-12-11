@@ -25,6 +25,7 @@ test('Tiered per-tool IDR pricing deducts exact balances, blocks insufficient ba
         ADMIN_SECRET: 'pricing-admin-secret',
         TOOL_PRICE_IDR: 'auto',
         TOOL_PRICE_MULTIPLIER: '1',
+        FREE_TOOLS_DAILY_REQUEST_LIMIT: '0',
         RATE_LIMIT_PER_KEY_RPM: '240',
         DB_PATH: dbPath
     });
@@ -155,6 +156,7 @@ test('Tiered per-tool IDR pricing deducts exact balances, blocks insufficient ba
             ADMIN_SECRET: 'pricing-admin-secret',
             TOOL_PRICE_IDR: 'auto',
             TOOL_PRICE_MULTIPLIER: '2',
+            FREE_TOOLS_DAILY_REQUEST_LIMIT: '0',
             RATE_LIMIT_PER_KEY_RPM: '240',
             DB_PATH: dbPath
         });

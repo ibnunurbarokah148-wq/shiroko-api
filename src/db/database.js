@@ -167,6 +167,10 @@ function createTables() {
         );
     `);
 
+    ensureColumn('users', 'free_daily_request_limit', 'INTEGER');
+    ensureColumn('users', 'free_daily_token_limit', 'INTEGER');
+    ensureColumn('users', 'free_tools_daily_request_limit', 'INTEGER');
+
     ensureColumn('api_keys', 'user_id', 'TEXT');
     ensureColumn('api_keys', 'credit_limit_idr', 'REAL');
     ensureColumn('api_keys', 'usage_idr', 'REAL DEFAULT 0');
@@ -175,6 +179,7 @@ function createTables() {
     ensureColumn('usage_logs', 'request_id', 'TEXT');
     ensureColumn('usage_logs', 'user_id', 'TEXT');
     ensureColumn('usage_logs', 'cache_write_tokens', 'INTEGER DEFAULT 0');
+    ensureColumn('usage_logs', 'is_free', 'INTEGER DEFAULT 0');
 
     db.exec(`
         CREATE INDEX IF NOT EXISTS idx_email_verif_lookup ON email_verifications(email, purpose, created_at);
@@ -185,6 +190,8 @@ function createTables() {
         CREATE INDEX IF NOT EXISTS idx_usage_logs_user_id ON usage_logs(user_id);
         CREATE INDEX IF NOT EXISTS idx_usage_logs_request_id ON usage_logs(request_id);
         CREATE INDEX IF NOT EXISTS idx_usage_logs_created_at ON usage_logs(created_at);
+        CREATE INDEX IF NOT EXISTS idx_usage_logs_user_free_date ON usage_logs(user_id, is_free, created_at);
+        CREATE INDEX IF NOT EXISTS idx_usage_logs_key_free_date ON usage_logs(key_id, is_free, created_at);
         CREATE INDEX IF NOT EXISTS idx_topup_user_created ON topup_invoices(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_invoices(status, created_at DESC);
     `);
@@ -247,7 +254,16 @@ function formatUserRow(row) {
         email_verified: Boolean(row.email_verified),
         balance_idr: Number(row.balance_idr || 0),
         unlimited: Boolean(row.unlimited),
-        active: Boolean(row.active)
+        active: Boolean(row.active),
+        free_daily_request_limit: row.free_daily_request_limit === null || row.free_daily_request_limit === undefined
+            ? null
+            : Number(row.free_daily_request_limit),
+        free_daily_token_limit: row.free_daily_token_limit === null || row.free_daily_token_limit === undefined
+            ? null
+            : Number(row.free_daily_token_limit),
+        free_tools_daily_request_limit: row.free_tools_daily_request_limit === null || row.free_tools_daily_request_limit === undefined
+            ? null
+            : Number(row.free_tools_daily_request_limit)
     };
 }
 
@@ -321,6 +337,21 @@ function updateUser(id, updates = {}) {
     const nextVerified = updates.email_verified !== undefined ? (updates.email_verified ? 1 : 0) : existing.email_verified;
     const nextUnlimited = updates.unlimited !== undefined ? (updates.unlimited ? 1 : 0) : existing.unlimited;
     const nextActive = updates.active !== undefined ? (updates.active ? 1 : 0) : existing.active;
+    const nextFreeReqLimit = updates.free_daily_request_limit !== undefined
+        ? (updates.free_daily_request_limit === null || updates.free_daily_request_limit === ''
+            ? null
+            : Math.max(0, Math.floor(Number(updates.free_daily_request_limit))))
+        : existing.free_daily_request_limit;
+    const nextFreeTokLimit = updates.free_daily_token_limit !== undefined
+        ? (updates.free_daily_token_limit === null || updates.free_daily_token_limit === ''
+            ? null
+            : Math.max(0, Math.floor(Number(updates.free_daily_token_limit))))
+        : existing.free_daily_token_limit;
+    const nextFreeToolsReqLimit = updates.free_tools_daily_request_limit !== undefined
+        ? (updates.free_tools_daily_request_limit === null || updates.free_tools_daily_request_limit === ''
+            ? null
+            : Math.max(0, Math.floor(Number(updates.free_tools_daily_request_limit))))
+        : existing.free_tools_daily_request_limit;
 
     let nextBalance = Number(existing.balance_idr || 0);
     if (updates.add_balance_idr !== undefined) {
@@ -333,7 +364,8 @@ function updateUser(id, updates = {}) {
     runStmt(
         `UPDATE users SET
             name = ?, avatar_url = ?, password_hash = ?, google_id = ?, role = ?,
-            email_verified = ?, balance_idr = ?, unlimited = ?, active = ?, updated_at = ?
+            email_verified = ?, balance_idr = ?, unlimited = ?, active = ?,
+            free_daily_request_limit = ?, free_daily_token_limit = ?, free_tools_daily_request_limit = ?, updated_at = ?
          WHERE id = ?`,
         [
             nextName,
@@ -345,6 +377,9 @@ function updateUser(id, updates = {}) {
             nextBalance,
             nextUnlimited,
             nextActive,
+            nextFreeReqLimit,
+            nextFreeTokLimit,
+            nextFreeToolsReqLimit,
             now,
             id
         ]
@@ -357,7 +392,9 @@ function listUsers() {
     const rows = queryAll(
         `SELECT
             u.id, u.email, u.name, u.avatar_url, u.google_id, u.role,
-            u.email_verified, u.balance_idr, u.unlimited, u.active, u.created_at, u.updated_at,
+            u.email_verified, u.balance_idr, u.unlimited, u.active,
+            u.free_daily_request_limit, u.free_daily_token_limit, u.free_tools_daily_request_limit,
+            u.created_at, u.updated_at,
             (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id) AS key_count,
             (SELECT COALESCE(SUM(l.billed_cost_idr), 0) FROM usage_logs l WHERE l.user_id = u.id) AS total_billed_idr,
             (SELECT COUNT(*) FROM usage_logs l WHERE l.user_id = u.id) AS total_requests
@@ -438,7 +475,9 @@ function getSessionWithUser(tokenHash) {
     const row = queryOne(
         `SELECT
             s.id AS session_id, s.user_id AS session_user_id, s.expires_at AS session_expires_at, s.created_at AS session_created_at,
-            u.id, u.email, u.name, u.avatar_url, u.google_id, u.role, u.email_verified, u.balance_idr, u.unlimited, u.active, u.created_at, u.updated_at
+            u.id, u.email, u.name, u.avatar_url, u.google_id, u.role, u.email_verified, u.balance_idr, u.unlimited, u.active,
+            u.free_daily_request_limit, u.free_daily_token_limit, u.free_tools_daily_request_limit,
+            u.created_at, u.updated_at
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?`,
@@ -467,6 +506,9 @@ function getSessionWithUser(tokenHash) {
             balance_idr: row.balance_idr,
             unlimited: row.unlimited,
             active: row.active,
+            free_daily_request_limit: row.free_daily_request_limit,
+            free_daily_token_limit: row.free_daily_token_limit,
+            free_tools_daily_request_limit: row.free_tools_daily_request_limit,
             created_at: row.created_at,
             updated_at: row.updated_at
         })
@@ -569,7 +611,10 @@ function verifyApiKey(rawKey) {
             u.balance_idr AS user_balance_idr,
             u.unlimited AS user_unlimited,
             u.active AS user_active,
-            u.email_verified AS user_email_verified
+            u.email_verified AS user_email_verified,
+            u.free_daily_request_limit AS user_free_daily_request_limit,
+            u.free_daily_token_limit AS user_free_daily_token_limit,
+            u.free_tools_daily_request_limit AS user_free_tools_daily_request_limit
          FROM api_keys k
          LEFT JOIN users u ON u.id = k.user_id
          WHERE k.key_hash = ?`,
@@ -592,6 +637,15 @@ function verifyApiKey(rawKey) {
         user_name: row.user_name || null,
         user_active: userActive,
         user_email_verified: userVerified,
+        free_daily_request_limit: row.user_free_daily_request_limit === null || row.user_free_daily_request_limit === undefined
+            ? null
+            : Number(row.user_free_daily_request_limit),
+        free_daily_token_limit: row.user_free_daily_token_limit === null || row.user_free_daily_token_limit === undefined
+            ? null
+            : Number(row.user_free_daily_token_limit),
+        free_tools_daily_request_limit: row.user_free_tools_daily_request_limit === null || row.user_free_tools_daily_request_limit === undefined
+            ? null
+            : Number(row.user_free_tools_daily_request_limit),
         balance_idr: effectiveBalance,
         key_balance_idr: Number(row.balance_idr || 0),
         credit_limit_idr: row.credit_limit_idr === null || row.credit_limit_idr === undefined ? null : Number(row.credit_limit_idr),
@@ -773,8 +827,8 @@ function logUsage(entry = {}) {
         `INSERT INTO usage_logs (
             request_id, key_id, user_id, endpoint, requested_model, canonical_model, provider, upstream_model,
             fallback_used, stream, prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, total_tokens,
-            upstream_cost_idr, billed_cost_idr, status_code, latency_ms, error_message, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            upstream_cost_idr, billed_cost_idr, is_free, status_code, latency_ms, error_message, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
             entry.requestId || null,
             entry.keyId || null,
@@ -793,12 +847,93 @@ function logUsage(entry = {}) {
             Number(entry.totalTokens || 0),
             Number(entry.upstreamCostIdr || 0),
             Number(entry.billedCostIdr || 0),
+            entry.isFree ? 1 : 0,
             Number(entry.statusCode || 200),
             Number(entry.latencyMs || 0),
             entry.errorMessage ? String(entry.errorMessage).slice(0, 500) : null,
             now
         ]
     );
+}
+
+function getFreeUsageSince({ userId = null, keyId = null, sinceIso } = {}) {
+    if (!db || !sinceIso) return { requestsUsed: 0, tokensUsed: 0 };
+    if (userId) {
+        const row = queryOne(
+            `SELECT
+                COUNT(*) AS requests_used,
+                COALESCE(SUM(l.total_tokens), 0) AS tokens_used
+             FROM usage_logs l
+             LEFT JOIN api_keys k ON k.id = l.key_id
+             WHERE (l.user_id = ? OR k.user_id = ?)
+               AND l.is_free = 1
+               AND COALESCE(l.provider, '') != 'tools'
+               AND l.status_code >= 200 AND l.status_code < 400
+               AND l.created_at >= ?`,
+            [userId, userId, sinceIso]
+        );
+        return {
+            requestsUsed: Number(row?.requests_used || 0),
+            tokensUsed: Number(row?.tokens_used || 0)
+        };
+    }
+    if (keyId) {
+        const row = queryOne(
+            `SELECT
+                COUNT(*) AS requests_used,
+                COALESCE(SUM(total_tokens), 0) AS tokens_used
+             FROM usage_logs
+             WHERE key_id = ?
+               AND is_free = 1
+               AND COALESCE(provider, '') != 'tools'
+               AND status_code >= 200 AND status_code < 400
+               AND created_at >= ?`,
+            [keyId, sinceIso]
+        );
+        return {
+            requestsUsed: Number(row?.requests_used || 0),
+            tokensUsed: Number(row?.tokens_used || 0)
+        };
+    }
+    return { requestsUsed: 0, tokensUsed: 0 };
+}
+
+function getFreeToolsUsageSince({ userId = null, keyId = null, sinceIso } = {}) {
+    if (!db || !sinceIso) return { requestsUsed: 0 };
+    if (userId) {
+        const row = queryOne(
+            `SELECT
+                COUNT(*) AS requests_used
+             FROM usage_logs l
+             LEFT JOIN api_keys k ON k.id = l.key_id
+             WHERE (l.user_id = ? OR k.user_id = ?)
+               AND l.is_free = 1
+               AND l.provider = 'tools'
+               AND l.status_code >= 200 AND l.status_code < 400
+               AND l.created_at >= ?`,
+            [userId, userId, sinceIso]
+        );
+        return {
+            requestsUsed: Number(row?.requests_used || 0)
+        };
+    }
+    if (keyId) {
+        const row = queryOne(
+            `SELECT
+                COUNT(*) AS requests_used
+             FROM usage_logs
+             WHERE key_id = ?
+               AND is_free = 1
+               AND provider = 'tools'
+               AND status_code >= 200 AND status_code < 400
+               AND created_at >= ?`,
+            [keyId, sinceIso]
+        );
+        return {
+            requestsUsed: Number(row?.requests_used || 0)
+        };
+    }
+    return { requestsUsed: 0 };
 }
 
 function getUsageByRequestId(requestId, keyId = null) {
@@ -809,8 +944,102 @@ function getUsageByRequestId(requestId, keyId = null) {
     return queryOne('SELECT * FROM usage_logs WHERE request_id = ? LIMIT 1', [requestId]);
 }
 
+function buildUsageOverviewStats({ userId = null, keyId = null, filterKeyId = null } = {}) {
+    if (!db || (!userId && !keyId)) {
+        return {
+            spend_30d_idr: 0,
+            prev_spend_30d_idr: 0,
+            requests_30d: 0,
+            tokens_30d: 0,
+            prev_requests_30d: 0,
+            spend_7d_idr: 0,
+            avg_spend_day_7d_idr: 0,
+            spend_month_idr: 0,
+            month_start_iso: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString(),
+            top_models_30d: []
+        };
+    }
+
+    const now = new Date();
+    const day30Iso = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+    const day60Iso = new Date(now.getTime() - 60 * 86_400_000).toISOString();
+    const day7Iso = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+    const monthStartIso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0)).toISOString();
+
+    let fromClause;
+    let whereClause;
+    let baseParams;
+
+    if (userId) {
+        fromClause = 'FROM usage_logs l LEFT JOIN api_keys k ON k.id = l.key_id';
+        whereClause = `(l.user_id = ? OR k.user_id = ?)${filterKeyId ? ' AND l.key_id = ?' : ''}`;
+        baseParams = filterKeyId ? [userId, userId, filterKeyId] : [userId, userId];
+    } else {
+        fromClause = 'FROM usage_logs l';
+        whereClause = 'l.key_id = ?';
+        baseParams = [keyId];
+    }
+
+    const agg = queryOne(
+        `SELECT
+            COALESCE(SUM(CASE WHEN l.created_at >= ? THEN l.billed_cost_idr ELSE 0 END), 0) AS spend_30d_idr,
+            COALESCE(SUM(CASE WHEN l.created_at >= ? AND l.created_at < ? THEN l.billed_cost_idr ELSE 0 END), 0) AS prev_spend_30d_idr,
+            SUM(CASE WHEN l.created_at >= ? THEN 1 ELSE 0 END) AS requests_30d,
+            COALESCE(SUM(CASE WHEN l.created_at >= ? THEN l.total_tokens ELSE 0 END), 0) AS tokens_30d,
+            SUM(CASE WHEN l.created_at >= ? AND l.created_at < ? THEN 1 ELSE 0 END) AS prev_requests_30d,
+            COALESCE(SUM(CASE WHEN l.created_at >= ? THEN l.billed_cost_idr ELSE 0 END), 0) AS spend_7d_idr,
+            COALESCE(SUM(CASE WHEN l.created_at >= ? THEN l.billed_cost_idr ELSE 0 END), 0) AS spend_month_idr
+         ${fromClause}
+         WHERE ${whereClause}`,
+        [
+            day30Iso,
+            day60Iso, day30Iso,
+            day30Iso,
+            day30Iso,
+            day60Iso, day30Iso,
+            day7Iso,
+            monthStartIso,
+            ...baseParams
+        ]
+    );
+
+    const topRows = queryAll(
+        `SELECT
+            COALESCE(NULLIF(l.canonical_model, ''), NULLIF(l.requested_model, ''), l.endpoint) AS model,
+            COUNT(*) AS requests,
+            COALESCE(SUM(l.total_tokens), 0) AS total_tokens,
+            COALESCE(SUM(l.billed_cost_idr), 0) AS billed_idr
+         ${fromClause}
+         WHERE ${whereClause}
+           AND l.created_at >= ?
+         GROUP BY COALESCE(NULLIF(l.canonical_model, ''), NULLIF(l.requested_model, ''), l.endpoint)
+         ORDER BY billed_idr DESC, requests DESC
+         LIMIT 5`,
+        [...baseParams, day30Iso]
+    );
+
+    const spend7d = Number(agg?.spend_7d_idr || 0);
+    return {
+        spend_30d_idr: Number(agg?.spend_30d_idr || 0),
+        prev_spend_30d_idr: Number(agg?.prev_spend_30d_idr || 0),
+        requests_30d: Number(agg?.requests_30d || 0),
+        tokens_30d: Number(agg?.tokens_30d || 0),
+        prev_requests_30d: Number(agg?.prev_requests_30d || 0),
+        spend_7d_idr: spend7d,
+        avg_spend_day_7d_idr: spend7d / 7,
+        spend_month_idr: Number(agg?.spend_month_idr || 0),
+        month_start_iso: monthStartIso,
+        top_models_30d: topRows.map(r => ({
+            model: r.model || '-',
+            requests: Number(r.requests || 0),
+            total_tokens: Number(r.total_tokens || 0),
+            billed_idr: Number(r.billed_idr || 0)
+        }))
+    };
+}
+
 function getKeyUsageSummary(keyId, limit = 50) {
-    if (!db) return { totals: {}, recent: [] };
+    if (!db) return { totals: {}, recent: [], overview: buildUsageOverviewStats() };
     const totals = queryOne(
         `SELECT
             COUNT(*) as total_requests,
@@ -825,11 +1054,15 @@ function getKeyUsageSummary(keyId, limit = 50) {
     );
     const recent = queryAll(
         `SELECT id, request_id, endpoint, requested_model, canonical_model, provider, upstream_model, fallback_used, stream,
-                prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, total_tokens, billed_cost_idr, status_code, latency_ms, error_message, created_at
+                prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, total_tokens, billed_cost_idr, is_free, status_code, latency_ms, error_message, created_at
          FROM usage_logs WHERE key_id = ? ORDER BY id DESC LIMIT ?`,
         [keyId, Math.min(200, Math.max(1, Number(limit || 50)))]
     );
-    return { totals: totals || {}, recent };
+    return {
+        totals: totals || {},
+        recent,
+        overview: buildUsageOverviewStats({ keyId })
+    };
 }
 
 function getKeyUsageByDay(keyId, startDateIso = null, endDateIso = null) {
@@ -853,7 +1086,7 @@ function getKeyUsageByDay(keyId, startDateIso = null, endDateIso = null) {
 }
 
 function getUserUsageSummary(userId, limit = 50, keyId = null) {
-    if (!db || !userId) return { totals: {}, recent: [] };
+    if (!db || !userId) return { totals: {}, recent: [], overview: buildUsageOverviewStats() };
     const safeLimit = Math.min(200, Math.max(1, Number(limit || 50)));
     const filterKey = keyId ? ' AND l.key_id = ?' : '';
     const baseParams = keyId ? [userId, userId, keyId] : [userId, userId];
@@ -877,14 +1110,18 @@ function getUserUsageSummary(userId, limit = 50, keyId = null) {
         `SELECT l.id, l.request_id, l.key_id, k.name AS key_name, k.key_prefix,
                 l.endpoint, l.requested_model, l.canonical_model, l.provider, l.upstream_model, l.fallback_used, l.stream,
                 l.prompt_tokens, l.completion_tokens, l.cached_tokens, l.cache_write_tokens, l.total_tokens,
-                l.billed_cost_idr, l.status_code, l.latency_ms, l.error_message, l.created_at
+                l.billed_cost_idr, l.is_free, l.status_code, l.latency_ms, l.error_message, l.created_at
          FROM usage_logs l
          LEFT JOIN api_keys k ON k.id = l.key_id
          WHERE (l.user_id = ? OR k.user_id = ?)${filterKey}
          ORDER BY l.id DESC LIMIT ?`,
         [...baseParams, safeLimit]
     );
-    return { totals: totals || {}, recent };
+    return {
+        totals: totals || {},
+        recent,
+        overview: buildUsageOverviewStats({ userId, filterKeyId: keyId })
+    };
 }
 
 function getGlobalStats() {
@@ -1214,6 +1451,8 @@ module.exports = {
     deleteUserApiKey,
     deductBalance,
     logUsage,
+    getFreeUsageSince,
+    getFreeToolsUsageSince,
     getUsageByRequestId,
     getKeyUsageSummary,
     getKeyUsageByDay,

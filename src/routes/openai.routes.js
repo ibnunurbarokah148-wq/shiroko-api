@@ -8,7 +8,8 @@ const {
     resolveModel,
     formatOpenAIModelItem
 } = require('../services/model-catalog.service');
-const { roundUsd, roundIdr } = require('../services/pricing.service');
+const { roundUsd, roundIdr, hasValidModelPricing } = require('../services/pricing.service');
+const { getFreeQuotaStatus, getFreeToolsQuotaStatus } = require('../services/free-quota.service');
 const { getUsageByRequestId, getKeyUsageByDay } = require('../db/database');
 const {
     proxyChatCompletions,
@@ -39,7 +40,7 @@ router.get('/models/*', requireApiKey({ checkBalance: false }), (req, res) => {
     const rawParam = req.params[0] || '';
     const modelId = decodeURIComponent(String(rawParam));
     const resolved = resolveModel(modelId);
-    if (!resolved || resolved.passthrough) {
+    if (!resolved || resolved.passthrough || !hasValidModelPricing(resolved)) {
         return sendGatewayError(req, res, 404, {
             message: `Model '${modelId}' not found in catalog.`,
             type: 'invalid_request_error',
@@ -102,7 +103,9 @@ function handleKeyInfo(req, res) {
             balance_idr: rec.balance_idr,
             usage_idr: usageIdr,
             credit_limit_idr: rec.credit_limit_idr,
-            unlimited: rec.unlimited
+            unlimited: rec.unlimited,
+            free_quota: getFreeQuotaStatus(rec, config),
+            free_tools_quota: getFreeToolsQuotaStatus(rec, config)
         }
     });
 }

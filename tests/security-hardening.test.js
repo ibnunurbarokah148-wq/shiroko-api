@@ -181,6 +181,8 @@ test('billing & pricing security: strict catalog, no zero-price free fallback, m
         REQUIRE_API_KEY: 'true',
         UNOROUTER_BASE_URL: `http://127.0.0.1:${unoPort}/v1`,
         UNOROUTER_API_KEY: 'uno-sec-key',
+        XKIRO_BASE_URL: `http://127.0.0.1:${unoPort}/v1`,
+        XKIRO_API_KEY: 'xkiro-sec-key',
         USD_TO_IDR: '20000',
         PRICE_MARKUP: '1.0',
         UNIFIED_PRICE_STRATEGY: 'max',
@@ -218,13 +220,12 @@ test('billing & pricing security: strict catalog, no zero-price free fallback, m
         assert.equal((await emptyRes.json()).error.code, 'catalog_unavailable');
         assert.equal(upstreamCalls.length, 0);
 
-        // Populate catalog with expensive, cheap, unpriced, and :free models
+        // Populate catalog with expensive, cheap, unpriced (UnoRouter) and :free (xKiro) models
         setCatalogForTest({
             unoModels: [
                 { id: 'expensive-model', owned_by: 'test', supported_endpoint_types: ['openai'] },
                 { id: 'cheap-model', owned_by: 'test', supported_endpoint_types: ['openai'] },
-                { id: 'unpriced-model', owned_by: 'test', supported_endpoint_types: ['openai'] },
-                { id: 'free-model:free', owned_by: 'test', supported_endpoint_types: ['openai'] }
+                { id: 'unpriced-model', owned_by: 'test', supported_endpoint_types: ['openai'] }
             ],
             unoPricingData: {
                 group_ratio: { g1: 1 },
@@ -234,10 +235,21 @@ test('billing & pricing security: strict catalog, no zero-price free fallback, m
                     // 400 IDR/1M input & output
                     { model_name: 'cheap-model', quota_type: 0, model_ratio: 0.01, completion_ratio: 1, enable_groups: ['g1'], is_free: false },
                     // Missing/zero pricing without is_free: true -> must NOT be free
-                    { model_name: 'unpriced-model', quota_type: 0, model_ratio: 0, model_price: 0, enable_groups: ['g1'], is_free: false },
-                    { model_name: 'free-model:free', quota_type: 0, model_ratio: 0, model_price: 0, enable_groups: ['g1'], is_free: true }
+                    { model_name: 'unpriced-model', quota_type: 0, model_ratio: 0, model_price: 0, enable_groups: ['g1'], is_free: false }
                 ]
             },
+            xkiroModels: [
+                {
+                    id: 'free-model:free',
+                    display_name: 'Free Model',
+                    owned_by: 'test',
+                    modality: 'chat',
+                    access_tier: 'free',
+                    billing: 'free',
+                    pricing: { currency: 'USD', unit: 'per_1m_tokens', input: 0, output: 0 },
+                    access: { available: true }
+                }
+            ],
             config: testCfg
         });
 

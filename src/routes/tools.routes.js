@@ -7,6 +7,11 @@ const { requireApiKey, sendGatewayError } = require('../middlewares/auth.middlew
 const { rateLimitByKey } = require('../middlewares/rate-limit.middleware');
 const { deductBalance, logUsage } = require('../db/database');
 const { acquireBudgetSlot } = require('../services/balance-guard.service');
+const {
+    acquireFreeToolsQuotaSlot,
+    getFreeToolsQuotaStatus,
+    setFreeToolsQuotaHeaders
+} = require('../services/free-quota.service');
 const downloader = require('../services/tools-downloader.service');
 const utils = require('../services/tools-utility.service');
 const maker = require('../services/tools-maker.service');
@@ -144,19 +149,53 @@ function assertToolBalance(req, res, costIdr) {
 async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
     const started = Date.now();
     const config = getConfig();
-    const costIdr = getToolPriceIdr(toolName, config);
+    const baseCostIdr = getToolPriceIdr(toolName, config);
     const generationId = req.requestId || `gen_${crypto.randomBytes(12).toString('hex')}`;
+    const rec = req.apiKeyRecord;
 
-    if (!assertToolBalance(req, res, costIdr)) {
+    let useFreeToolsQuota = false;
+    let freeToolsSlot = null;
+    let effectiveCostIdr = baseCostIdr;
+
+    if (rec && !rec.unlimited) {
+        const freeCheck = acquireFreeToolsQuotaSlot(rec, { config });
+        if (freeCheck.ok && freeCheck.usedFreeQuota) {
+            useFreeToolsQuota = true;
+            freeToolsSlot = freeCheck;
+            effectiveCostIdr = 0;
+        } else if (!freeCheck.ok && !freeCheck.disabled) {
+            const canPayOverflow =
+                baseCostIdr > 0 &&
+                rec.balance_idr >= baseCostIdr &&
+                (
+                    rec.credit_limit_idr === null ||
+                    rec.credit_limit_idr === undefined ||
+                    rec.usage_idr + baseCostIdr <= rec.credit_limit_idr
+                );
+
+            if (!canPayOverflow) {
+                if (freeCheck.retryAfterSec) res.setHeader('Retry-After', String(freeCheck.retryAfterSec));
+                setFreeToolsQuotaHeaders(res, freeCheck.quotaStatus);
+                return sendGatewayError(req, res, freeCheck.status || 429, {
+                    message: freeCheck.message,
+                    type: 'rate_limit_error',
+                    code: freeCheck.code
+                });
+            }
+        }
+    }
+
+    if (!useFreeToolsQuota && !assertToolBalance(req, res, effectiveCostIdr)) {
         return;
     }
 
-    const slot = acquireBudgetSlot(req.apiKeyRecord, {
-        estimatedCostIdr: costIdr,
+    const slot = acquireBudgetSlot(rec, {
+        estimatedCostIdr: effectiveCostIdr,
         maxConcurrent: 10,
-        requirePositive: costIdr > 0
+        requirePositive: !useFreeToolsQuota && effectiveCostIdr > 0
     });
     if (!slot.ok) {
+        if (freeToolsSlot) freeToolsSlot.release();
         return sendGatewayError(req, res, slot.status, {
             message: slot.message,
             type: slot.status === 429 ? 'rate_limit_error' : 'insufficient_quota',
@@ -166,14 +205,14 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
 
     try {
         const result = await fn();
-        if (req.apiKeyRecord?.id && costIdr > 0) {
-            deductBalance(req.apiKeyRecord.id, costIdr);
+        if (rec?.id && !useFreeToolsQuota && effectiveCostIdr > 0) {
+            deductBalance(rec.id, effectiveCostIdr);
         }
-        if (req.apiKeyRecord) {
+        if (rec) {
             logUsage({
                 requestId: generationId,
-                keyId: req.apiKeyRecord.id,
-                userId: req.apiKeyRecord.user_id || null,
+                keyId: rec.id,
+                userId: rec.user_id || null,
                 endpoint: `/v1/tools/${toolName}`,
                 requestedModel: `tool:${toolName}`,
                 canonicalModel: `tool:${toolName}`,
@@ -181,15 +220,29 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
                 upstreamModel: toolName,
                 fallbackUsed: false,
                 stream: false,
-                billedCostIdr: costIdr,
+                billedCostIdr: effectiveCostIdr,
+                isFree: useFreeToolsQuota,
                 statusCode: 200,
                 latencyMs: Date.now() - started
             });
         }
 
+        if (freeToolsSlot) {
+            freeToolsSlot.release();
+            freeToolsSlot = null;
+        }
+
+        const freeToolsStatus = rec ? getFreeToolsQuotaStatus(rec, config) : null;
         res.setHeader('x-shiroko-generation-id', generationId);
         res.setHeader('x-shiroko-route', 'primary');
-        res.setHeader('x-shiroko-cost-idr', String(costIdr));
+        res.setHeader('x-shiroko-cost-idr', String(effectiveCostIdr));
+        res.setHeader(
+            'x-shiroko-billing-mode',
+            rec?.unlimited ? 'unlimited' : useFreeToolsQuota ? 'free_tools_quota' : 'payg'
+        );
+        if (freeToolsStatus) {
+            setFreeToolsQuotaHeaders(res, freeToolsStatus);
+        }
 
         if (binaryHandler) {
             return binaryHandler(result);
@@ -199,16 +252,17 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
             ok: true,
             tool: toolName,
             generation_id: generationId,
-            cost_idr: costIdr,
+            cost_idr: effectiveCostIdr,
+            free_quota_used: useFreeToolsQuota,
             data: result
         });
     } catch (err) {
         const status = Number(err.statusCode) || 502;
-        if (req.apiKeyRecord) {
+        if (rec) {
             logUsage({
                 requestId: generationId,
-                keyId: req.apiKeyRecord.id,
-                userId: req.apiKeyRecord.user_id || null,
+                keyId: rec.id,
+                userId: rec.user_id || null,
                 endpoint: `/v1/tools/${toolName}`,
                 requestedModel: `tool:${toolName}`,
                 canonicalModel: `tool:${toolName}`,
@@ -217,6 +271,7 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
                 fallbackUsed: false,
                 stream: false,
                 billedCostIdr: 0,
+                isFree: useFreeToolsQuota,
                 statusCode: status,
                 latencyMs: Date.now() - started,
                 errorMessage: err.message
@@ -228,6 +283,7 @@ async function runTool(req, res, toolName, fn, { binaryHandler = null } = {}) {
             code: status === 400 ? 'invalid_tool_input' : status === 404 ? 'tool_not_found' : 'tool_execution_error'
         });
     } finally {
+        if (freeToolsSlot) freeToolsSlot.release();
         slot.release();
     }
 }
@@ -309,7 +365,7 @@ const CATALOG_ENDPOINTS = [
     { tool: 'search.myinstants', path: '/v1/tools/search/myinstants', methods: ['GET', 'POST'], params: ['q', 'limit'], desc: 'Search sound effects & MP3 links from MyInstants' }
 ];
 
-router.get('/', (_req, res) => {
+router.get('/', (req, res) => {
     const config = getConfig();
     const summary = getToolPricingSummary(config);
     return res.json({
@@ -317,6 +373,12 @@ router.get('/', (_req, res) => {
         pricing_mode: summary.mode,
         price_multiplier: summary.multiplier,
         cost_idr_per_call: summary.flat_idr,
+        free_tools_limits: {
+            daily_requests: config.freeToolsDailyRequestLimit,
+            rpm: config.freeToolsRpmLimit,
+            reset_utc: '00:00'
+        },
+        free_tools_quota: getFreeToolsQuotaStatus(req.apiKeyRecord, config),
         endpoints: CATALOG_ENDPOINTS.map(ep => ({
             ...ep,
             cost_idr: getToolPriceIdr(ep.tool, config)

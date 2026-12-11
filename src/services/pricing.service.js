@@ -30,7 +30,7 @@ function parseUnoRouterPricing(pricingItem, groupRatioMap = {}, config = getConf
 
     const isFree =
         pricingItem.is_free === true ||
-        id.toLowerCase().endsWith(':free');
+        id.toLowerCase().includes(':free');
 
     if (isFree) {
         return {
@@ -125,13 +125,23 @@ function parseTokenMurahPricing(tmModel, config = getConfig()) {
     if (!tmModel) return null;
     const usdToIdr = Number(config.usdToIdr || 18000);
     const p = tmModel.pricing || {};
-    const chargeType = String(p.charge_type || (p.per_request_idr ? 'per_request' : 'per_token')).toLowerCase();
+    const mediaOutputRates = tmModel.media_rates?.output_idr && typeof tmModel.media_rates.output_idr === 'object'
+        ? tmModel.media_rates.output_idr
+        : null;
+    const defaultMediaRes = tmModel.media_rates?.default_resolution;
+    const fallbackMediaRate = mediaOutputRates
+        ? (mediaOutputRates[defaultMediaRes] ??
+            mediaOutputRates['1K'] ??
+            mediaOutputRates['standard'] ??
+            mediaOutputRates['default'] ??
+            Object.values(mediaOutputRates).find(v => Number.isFinite(Number(v)) && Number(v) > 0))
+        : undefined;
 
     const rawIn = p.input_per_mtoken_idr;
     const rawOut = p.output_per_mtoken_idr;
     const rawCache = p.cache_read_per_mtoken_idr;
     const rawCacheWrite = p.cache_write_per_mtoken_idr;
-    const rawPerReq = p.per_request_idr ?? tmModel.media_rates?.output_idr?.['1K'];
+    const rawPerReq = p.per_request_idr ?? p.per_image_idr ?? fallbackMediaRate;
 
     const hasInvalidNumber = [rawIn, rawOut, rawCache, rawCacheWrite, rawPerReq].some(
         v => v !== undefined && v !== null && (!Number.isFinite(Number(v)) || Number(v) < 0)
@@ -143,6 +153,9 @@ function parseTokenMurahPricing(tmModel, config = getConfig()) {
     const cacheReadIdrPer1M = Math.max(0, Number(rawCache || 0));
     const cacheWriteIdrPer1M = Math.max(0, Number(rawCacheWrite || 0));
     const perRequestIdr = Math.max(0, Number(rawPerReq || 0));
+    const chargeType = String(
+        p.charge_type || (perRequestIdr > 0 && inputIdrPer1M === 0 && outputIdrPer1M === 0 ? 'per_request' : 'per_token')
+    ).toLowerCase();
 
     const isFree =
         p.is_free === true ||
@@ -169,11 +182,91 @@ function parseTokenMurahPricing(tmModel, config = getConfig()) {
     };
 }
 
-function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), canonicalId = '', overridesMap = null) {
+/**
+ * Parse xKiro `/v1/models` pricing block (USD per 1M tokens or free tier).
+ */
+function parseXkiroPricing(xkModel, config = getConfig()) {
+    if (!xkModel) return null;
+    const id = String(xkModel.id || xkModel.name || '').trim();
+    const usdToIdr = Number(config.usdToIdr || 18000);
+    const p = xkModel.pricing || {};
+    const accessTier = String(xkModel.access_tier || '').toLowerCase();
+    const billing = String(xkModel.billing || '').toLowerCase();
+
+    const rawIn = p.input;
+    const rawOut = p.output;
+    const hasExplicitZeroPricing =
+        rawIn !== undefined && rawIn !== null &&
+        rawOut !== undefined && rawOut !== null &&
+        Number.isFinite(Number(rawIn)) && Number.isFinite(Number(rawOut)) &&
+        Number(rawIn) === 0 && Number(rawOut) === 0;
+
+    const isFree =
+        accessTier === 'free' ||
+        billing === 'free' ||
+        p.is_free === true ||
+        xkModel.is_free === true ||
+        hasExplicitZeroPricing ||
+        id.toLowerCase().includes(':free');
+
+    if (isFree) {
+        return {
+            provider: 'xkiro',
+            chargeType: 'per_token',
+            isFree: true,
+            inputUsdPer1M: 0,
+            outputUsdPer1M: 0,
+            inputIdrPer1M: 0,
+            outputIdrPer1M: 0,
+            cacheReadIdrPer1M: 0,
+            cacheWriteIdrPer1M: 0,
+            perRequestUsd: 0,
+            perRequestIdr: 0
+        };
+    }
+
+    const rawCacheRead = p.cache_read;
+    const rawCacheWrite = p.cache_write;
+
+    const hasInvalidNumber = [rawIn, rawOut, rawCacheRead, rawCacheWrite].some(
+        v => v !== undefined && v !== null && (!Number.isFinite(Number(v)) || Number(v) < 0)
+    );
+    if (hasInvalidNumber) return null;
+
+    const inputUsdPer1M = Math.max(0, Number(rawIn || 0));
+    const outputUsdPer1M = Math.max(0, Number(rawOut || 0));
+    if (inputUsdPer1M <= 0 && outputUsdPer1M <= 0) return null;
+
+    const inputIdrPer1M = inputUsdPer1M * usdToIdr;
+    const outputIdrPer1M = outputUsdPer1M * usdToIdr;
+    const cacheReadIdrPer1M = rawCacheRead !== undefined && rawCacheRead !== null
+        ? Math.max(0, Number(rawCacheRead)) * usdToIdr
+        : inputIdrPer1M * 0.25;
+    const cacheWriteIdrPer1M = rawCacheWrite !== undefined && rawCacheWrite !== null
+        ? Math.max(0, Number(rawCacheWrite)) * usdToIdr
+        : inputIdrPer1M * 1.25;
+
+    return {
+        provider: 'xkiro',
+        chargeType: 'per_token',
+        isFree: false,
+        inputUsdPer1M: roundUsd(inputUsdPer1M),
+        outputUsdPer1M: roundUsd(outputUsdPer1M),
+        inputIdrPer1M: roundIdr(inputIdrPer1M),
+        outputIdrPer1M: roundIdr(outputIdrPer1M),
+        cacheReadIdrPer1M: roundIdr(cacheReadIdrPer1M),
+        cacheWriteIdrPer1M: roundIdr(cacheWriteIdrPer1M),
+        perRequestUsd: 0,
+        perRequestIdr: 0
+    };
+}
+
+function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), canonicalId = '', overridesMap = null, xkPricing = null) {
     const usdToIdr = Number(config.usdToIdr || 18000);
     const markup = Math.max(1, Number(config.priceMarkup || 1.15));
     const strategy = config.unifiedPriceStrategy || 'max';
-    const primary = unoPricing || tmPricing;
+    const present = [unoPricing, tmPricing, xkPricing].filter(Boolean);
+    const primary = unoPricing || tmPricing || xkPricing;
 
     const overrides = overridesMap || loadPricingOverrides();
     const override = canonicalId && overrides[canonicalId] && typeof overrides[canonicalId] === 'object'
@@ -196,18 +289,17 @@ function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), cano
             inputUsdPer1M: 0,
             outputUsdPer1M: 0,
             perRequestUsd: 0,
-            providers: { unorouter: null, tokenmurah: null }
+            providers: { unorouter: null, tokenmurah: null, xkiro: null }
         };
     }
 
     const bothFree =
-        Boolean(unoPricing || tmPricing) &&
-        (unoPricing ? unoPricing.isFree : true) &&
-        (tmPricing ? tmPricing.isFree : true);
+        present.length > 0 &&
+        present.every(item => item.isFree);
 
-    const secondary = primary === unoPricing ? tmPricing : unoPricing;
-    const effectivePrimary = (!bothFree && primary?.isFree && secondary && !secondary.isFree)
-        ? secondary
+    const firstNonFree = present.find(item => !item.isFree) || null;
+    const effectivePrimary = (!bothFree && primary?.isFree && firstNonFree)
+        ? firstNonFree
         : primary;
 
     const chargeType = effectivePrimary?.chargeType || (override?.per_request_idr !== undefined ? 'per_request' : 'per_token');
@@ -218,12 +310,12 @@ function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), cano
     let baseCacheWrite = 0;
     let baseReq = 0;
 
-    if (strategy === 'max' && unoPricing && tmPricing) {
-        baseIn = Math.max(unoPricing.inputIdrPer1M || 0, tmPricing.inputIdrPer1M || 0);
-        baseOut = Math.max(unoPricing.outputIdrPer1M || 0, tmPricing.outputIdrPer1M || 0);
-        baseCache = Math.max(unoPricing.cacheReadIdrPer1M || 0, tmPricing.cacheReadIdrPer1M || 0);
-        baseCacheWrite = Math.max(unoPricing.cacheWriteIdrPer1M || 0, tmPricing.cacheWriteIdrPer1M || 0);
-        baseReq = Math.max(unoPricing.perRequestIdr || 0, tmPricing.perRequestIdr || 0);
+    if (strategy === 'max' && present.length > 1) {
+        baseIn = Math.max(...present.map(item => item.inputIdrPer1M || 0));
+        baseOut = Math.max(...present.map(item => item.outputIdrPer1M || 0));
+        baseCache = Math.max(...present.map(item => item.cacheReadIdrPer1M || 0));
+        baseCacheWrite = Math.max(...present.map(item => item.cacheWriteIdrPer1M || 0));
+        baseReq = Math.max(...present.map(item => item.perRequestIdr || 0));
     } else if (effectivePrimary) {
         // Both 'primary' and 'actual' display primary upstream price * markup
         baseIn = effectivePrimary.inputIdrPer1M || 0;
@@ -266,7 +358,8 @@ function computeUnifiedPricing(unoPricing, tmPricing, config = getConfig(), cano
         perRequestUsd: roundUsd(perRequestIdr / usdToIdr),
         providers: {
             unorouter: unoPricing || null,
-            tokenmurah: tmPricing || null
+            tokenmurah: tmPricing || null,
+            xkiro: xkPricing || null
         }
     };
 }
@@ -282,6 +375,10 @@ function computeProviderCost(providerPricing, usage = {}, count = 1) {
     const cacheWriteTokens = Math.max(0, Number(usage.cache_write_tokens || 0));
     const uncachedPromptTokens = Math.max(0, promptTokens - cachedTokens - cacheWriteTokens);
     const completionTokens = Math.max(0, Number(usage.completion_tokens || 0));
+
+    if (promptTokens === 0 && completionTokens === 0 && Number(providerPricing.perRequestIdr || 0) > 0) {
+        return roundIdr((providerPricing.perRequestIdr || 0) * Math.max(1, Number(count || 1)), 6);
+    }
 
     const cacheRate = providerPricing.cacheReadIdrPer1M > 0
         ? providerPricing.cacheReadIdrPer1M
@@ -302,20 +399,23 @@ function computeProviderCost(providerPricing, usage = {}, count = 1) {
 /**
  * Calculate actual upstream cost and unified billed cost in IDR.
  */
-function calculateRequestCost({ modelEntry, providerUsed, usage = {}, count = 1, config = getConfig() }) {
+function calculateRequestCost({ modelEntry, providerUsed, providerPricingOverride = null, usage = {}, count = 1, config = getConfig() }) {
     const pricing = modelEntry?.pricing;
     if (!pricing) {
         return { upstreamCostIdr: 0, billedCostIdr: 0 };
     }
 
     const providerPricing =
-        providerUsed === 'tokenmurah'
-            ? pricing.providers?.tokenmurah || pricing.providers?.unorouter
-            : (providerUsed === 'civitai' || providerUsed === 'image_hub')
-                ? pricing.providers?.civitai || pricing.providers?.aihorde
-                : providerUsed === 'aihorde'
-                    ? pricing.providers?.aihorde
-                    : pricing.providers?.unorouter || pricing.providers?.tokenmurah;
+        providerPricingOverride ||
+        (providerUsed === 'tokenmurah'
+            ? pricing.providers?.tokenmurah || pricing.providers?.unorouter || pricing.providers?.xkiro
+            : providerUsed === 'xkiro'
+                ? pricing.providers?.xkiro || pricing.providers?.unorouter || pricing.providers?.tokenmurah
+                : (providerUsed === 'civitai' || providerUsed === 'image_hub')
+                    ? pricing.providers?.civitai || pricing.providers?.aihorde
+                    : providerUsed === 'aihorde'
+                        ? pricing.providers?.aihorde
+                        : pricing.providers?.unorouter || pricing.providers?.tokenmurah || pricing.providers?.xkiro);
 
     const upstreamCostIdr = computeProviderCost(providerPricing, usage, count);
 
@@ -351,6 +451,7 @@ module.exports = {
     roundUsd,
     parseUnoRouterPricing,
     parseTokenMurahPricing,
+    parseXkiroPricing,
     computeUnifiedPricing,
     calculateRequestCost,
     hasValidModelPricing

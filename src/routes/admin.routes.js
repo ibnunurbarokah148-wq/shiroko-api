@@ -90,6 +90,15 @@ router.patch('/users/:id', (req, res) => {
     if (body.role !== undefined && !['user', 'admin'].includes(String(body.role))) {
         return res.status(400).json({ error: { message: 'role must be user or admin.', type: 'invalid_request_error' } });
     }
+    if (body.free_daily_request_limit !== undefined && body.free_daily_request_limit !== null && body.free_daily_request_limit !== '' && (!Number.isFinite(Number(body.free_daily_request_limit)) || Number(body.free_daily_request_limit) < 0)) {
+        return res.status(400).json({ error: { message: 'free_daily_request_limit must be null or a finite number >= 0.', type: 'invalid_request_error' } });
+    }
+    if (body.free_daily_token_limit !== undefined && body.free_daily_token_limit !== null && body.free_daily_token_limit !== '' && (!Number.isFinite(Number(body.free_daily_token_limit)) || Number(body.free_daily_token_limit) < 0)) {
+        return res.status(400).json({ error: { message: 'free_daily_token_limit must be null or a finite number >= 0.', type: 'invalid_request_error' } });
+    }
+    if (body.free_tools_daily_request_limit !== undefined && body.free_tools_daily_request_limit !== null && body.free_tools_daily_request_limit !== '' && (!Number.isFinite(Number(body.free_tools_daily_request_limit)) || Number(body.free_tools_daily_request_limit) < 0)) {
+        return res.status(400).json({ error: { message: 'free_tools_daily_request_limit must be null or a finite number >= 0.', type: 'invalid_request_error' } });
+    }
 
     const updated = updateUser(req.params.id, {
         ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
@@ -97,7 +106,10 @@ router.patch('/users/:id', (req, res) => {
         ...(body.add_balance_idr !== undefined ? { add_balance_idr: Number(body.add_balance_idr) } : {}),
         ...(body.unlimited !== undefined ? { unlimited: Boolean(body.unlimited) } : {}),
         ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
-        ...(body.role !== undefined ? { role: String(body.role) } : {})
+        ...(body.role !== undefined ? { role: String(body.role) } : {}),
+        ...(body.free_daily_request_limit !== undefined ? { free_daily_request_limit: body.free_daily_request_limit } : {}),
+        ...(body.free_daily_token_limit !== undefined ? { free_daily_token_limit: body.free_daily_token_limit } : {}),
+        ...(body.free_tools_daily_request_limit !== undefined ? { free_tools_daily_request_limit: body.free_tools_daily_request_limit } : {})
     });
 
     if (!updated) {
@@ -111,7 +123,10 @@ router.patch('/users/:id', (req, res) => {
         email_verified: updated.email_verified,
         balance_idr: updated.balance_idr,
         unlimited: updated.unlimited,
-        active: updated.active
+        active: updated.active,
+        free_daily_request_limit: updated.free_daily_request_limit,
+        free_daily_token_limit: updated.free_daily_token_limit,
+        free_tools_daily_request_limit: updated.free_tools_daily_request_limit
     });
 });
 

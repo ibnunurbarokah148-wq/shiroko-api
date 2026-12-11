@@ -13,14 +13,46 @@ const CURATED_ALIAS_GROUPS = [
     ['claude-sonnet-5-5', 'claude-sonnet-5.5'],
     ['claude-opus-4-5', 'claude-opus-4.5'],
     ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash-1017-fast'],
-    ['gpt-image-2', 'gpt-image-2-performance'],
+    ['gpt-image-2', 'gpt-image-2-performance', 'gpt-image-2-cheap'],
     ['gpt-6-luna', 'gpt 6 luna'],
-    ['gemini-3.1-flash-image', 'gemini-nano-banana-2.1'],
-    ['gemini-3-pro-image', 'gemini-3-pro-image-preview']
+    ['gemini-3.1-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-nano-banana-2.1', 'nano-banana-2.1'],
+    ['gemini-3-pro-image', 'gemini-3-pro-image-preview'],
+    ['seedream-5.5', 'doubao-seedream-5.5']
 ];
 
 const STRICT_QUALIFIERS = ['thinking', 'uncensored', 'abliterated', 'nsfw'];
-const STRIPPABLE_MODIFIERS = ['fast', 'performance', 'preview', 'latest', 'tm'];
+const STRIPPABLE_MODIFIERS = ['fast', 'performance', 'preview', 'latest', 'tm', 'cheap', 'regular'];
+
+/**
+ * Strip TokenMurah cheap-tier namespace prefix (`c/`).
+ * @param {string} rawId
+ * @returns {string}
+ */
+function stripTokenMurahCheapPrefix(rawId) {
+    return String(rawId || '').trim().replace(/^c\//i, '');
+}
+
+/**
+ * Derive a clean public canonical ID for a TokenMurah-only model while
+ * keeping the raw upstream ID (e.g. `c/gpt-image-2.6-flare-cheap`) for routing.
+ * @param {string} rawId
+ * @returns {string}
+ */
+function toCanonicalTokenMurahId(rawId) {
+    const clean = stripTokenMurahCheapPrefix(rawId);
+    if (!clean) return String(rawId || '').trim();
+    const withoutCheapSuffix = clean.replace(/-cheap$/i, '');
+    return withoutCheapSuffix || clean;
+}
+
+/**
+ * Check whether a model name/ID contains the word "uncensored".
+ * @param {string} raw
+ * @returns {boolean}
+ */
+function isUncensoredName(raw) {
+    return /uncensored/i.test(String(raw || ''));
+}
 
 /**
  * Normalize a model identifier into `<base>|<sortedQualifiers>` so cross-provider
@@ -30,7 +62,7 @@ const STRIPPABLE_MODIFIERS = ['fast', 'performance', 'preview', 'latest', 'tm'];
  * @returns {string}
  */
 function normalizeModelKey(rawId) {
-    let s = String(rawId || '').trim().toLowerCase();
+    let s = stripTokenMurahCheapPrefix(rawId).toLowerCase();
     if (!s) return '|';
 
     s = s.replace(/[\s_]+/g, '-');
@@ -69,6 +101,9 @@ function normalizeModelKey(rawId) {
 
     s = s.replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
 
+    // Normalize letter-dot-digit separators (e.g. flux.2-max -> flux-2-max)
+    s = s.replace(/(?<=[a-z])\.(?=\d)/g, '-');
+
     // Normalize digit-dash-digit version separators (e.g. 5-5 -> 5.5, 4-5 -> 4.5)
     s = s.replace(/(?<=\d)-(?=\d)/g, '.');
 
@@ -105,6 +140,9 @@ function loadPricingOverrides() {
 
 module.exports = {
     CURATED_ALIAS_GROUPS,
+    stripTokenMurahCheapPrefix,
+    toCanonicalTokenMurahId,
+    isUncensoredName,
     normalizeModelKey,
     buildCuratedAliasIndex,
     loadPricingOverrides

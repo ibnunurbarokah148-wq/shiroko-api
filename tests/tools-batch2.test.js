@@ -59,6 +59,7 @@ test('Batch 2: Canvas Makers, Sharp Image Filters, RemoveBG (mocked) & Stalker A
         PORT: '0',
         ADMIN_SECRET: 'batch2-admin-secret',
         TOOL_PRICE_IDR: '0',
+        FREE_TOOLS_DAILY_REQUEST_LIMIT: '0',
         RATE_LIMIT_PER_KEY_RPM: '240',
         DB_PATH: dbPath
     });

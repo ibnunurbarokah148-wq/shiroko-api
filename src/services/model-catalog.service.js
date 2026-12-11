@@ -1,5 +1,8 @@
 const { getConfig } = require('../config/env');
 const {
+    stripTokenMurahCheapPrefix,
+    toCanonicalTokenMurahId,
+    isUncensoredName,
     normalizeModelKey,
     buildCuratedAliasIndex,
     loadPricingOverrides
@@ -7,7 +10,9 @@ const {
 const {
     parseUnoRouterPricing,
     parseTokenMurahPricing,
-    computeUnifiedPricing
+    parseXkiroPricing,
+    computeUnifiedPricing,
+    hasValidModelPricing
 } = require('./pricing.service');
 const { buildImageHubCatalogEntries } = require('./image-hub.service');
 
@@ -21,6 +26,7 @@ let catalogState = {
     stats: {
         unorouterCount: 0,
         tokenmurahCount: 0,
+        xkiroCount: 0,
         totalCanonical: 0,
         mappedCrossProvider: 0
     }
@@ -38,21 +44,46 @@ function safeJsonParse(raw) {
     }
 }
 
-function inferCategory(id, pricingMeta, unoModel) {
-    const lower = String(id || '').toLowerCase();
+function isUncensoredModel(model) {
+    if (!model) return false;
+    if (typeof model === 'string') return isUncensoredName(model);
+    if (isUncensoredName(model.id) || isUncensoredName(model.display_name) || isUncensoredName(model.name)) {
+        return true;
+    }
+    const aliases = Array.isArray(model.aliases)
+        ? model.aliases
+        : model.aliases instanceof Set
+            ? [...model.aliases]
+            : [];
+    return aliases.some(isUncensoredName);
+}
+
+function inferCategory(id, pricingMeta, unoModel, tmModel = null) {
+    const lower = stripTokenMurahCheapPrefix(id).toLowerCase();
     const endpoints = unoModel?.supported_endpoint_types || pricingMeta?.supported_endpoint_types || [];
     const mode = String(pricingMeta?.metadata?.mode || '').toLowerCase();
+    const tmCharge = String(tmModel?.pricing?.charge_type || '').toLowerCase();
+    const tmMediaKeys = Object.keys(tmModel?.media_rates?.output_idr || {}).join(' ').toLowerCase();
+    const tmModality = String(tmModel?.modality || tmModel?.category || tmModel?.type || '').toLowerCase();
 
     if (/embedding/i.test(lower)) return 'embedding';
     if (
+        tmCharge === 'per_second' ||
+        /\b(480p|720p|1080p)\b/.test(tmMediaKeys) ||
+        /(^|[-_/])(video|seedance|wan-|koray|grok-video|sora)/i.test(lower)
+    ) {
+        return 'video';
+    }
+    if (
         mode === 'image' ||
+        mode === 'image_generation' ||
+        tmModality === 'image' ||
         endpoints.includes('aihorde') ||
         endpoints.includes('image-generation') ||
-        /(^|-)(image|flux|sdxl|stable-diffusion|seedream|illustrious|pony|animagine|dreamshaper|absolutereality|juggernaut|rev-animated|deliberate|albedobase|majicmix|anything|hassaku|autismmix|nano-banana|gpt-4o-image|gpt-image|agnes-image)/i.test(lower)
+        /(^|[-_/])(image|imagen|flux|sdxl|stable-diffusion|seedream|illustrious|pony|animagine|dreamshaper|absolutereality|juggernaut|rev-animated|deliberate|albedobase|majicmix|anything|hassaku|autismmix|nano-banana|gpt-4o-image|gpt-image|agnes-image|ideogram|dall-e|recraft|midjourney|z-image|muse-image|grok-imagine-image)/i.test(lower)
     ) {
         return 'image';
     }
-    if (/(^|-)(video|seedance|wan-|koray|grok-video)/i.test(lower)) return 'video';
     if (/(whisper|tts|speech|audio)/i.test(lower)) return 'audio';
     return 'chat';
 }
@@ -78,25 +109,27 @@ function inferMaxCompletionTokens(category, pricingMeta) {
 
 function inferModelOwner(id, rawOwner) {
     const raw = String(rawOwner || '').trim();
-    if (raw && !/(unorouter|tokenmurah|new-api|one-api)/i.test(raw)) {
+    if (raw && !/(unorouter|tokenmurah|xkiro|new-api|one-api)/i.test(raw)) {
         return raw;
     }
-    const lower = String(id || '').toLowerCase();
+    const lower = stripTokenMurahCheapPrefix(id).toLowerCase();
     if (lower.includes('/')) {
         const prefix = lower.split('/')[0].trim();
-        if (prefix && !/(unorouter|tokenmurah)/i.test(prefix)) return prefix;
+        if (prefix && !/(unorouter|tokenmurah|xkiro|c)/i.test(prefix)) return prefix;
     }
     if (/^claude-/.test(lower)) return 'anthropic';
-    if (/^(gpt-|o1|o3|o4|chatgpt|dall-e|whisper|tts)/.test(lower)) return 'openai';
-    if (/^gemini-|^gemma-/.test(lower)) return 'google';
+    if (/^(gpt-|o1|o3|o4|chatgpt|dall-e|whisper|tts|sora)/.test(lower)) return 'openai';
+    if (/^(gemini-|gemma-|google-imagen|imagen|nano-banana)/.test(lower)) return 'google';
     if (/^deepseek-/.test(lower)) return 'deepseek';
     if (/^qwen/.test(lower)) return 'qwen';
-    if (/^(llama|meta-)/.test(lower)) return 'meta';
+    if (/^(llama|meta-|muse-)/.test(lower)) return 'meta';
     if (/^grok-/.test(lower)) return 'xai';
     if (/^kimi-|^moonshot/.test(lower)) return 'moonshot';
     if (/^mistral|^codestral|^pixtral/.test(lower)) return 'mistral';
     if (/^flux/.test(lower)) return 'black-forest-labs';
-    if (/^seedream|^seedance|^doubao/.test(lower)) return 'bytedance';
+    if (/^ideogram/.test(lower)) return 'ideogram';
+    if (/^(z-image|wan-)/.test(lower)) return 'alibaba';
+    if (/^(seedream|seedance|doubao)/.test(lower)) return 'bytedance';
     if (/^glm-/.test(lower)) return 'zhipu';
     if (/^minimax/.test(lower)) return 'minimax';
     return 'shiroko';
@@ -105,15 +138,21 @@ function inferModelOwner(id, rawOwner) {
 function isModelHighAvailability(model) {
     if (model?.high_availability !== undefined) return Boolean(model.high_availability);
     const p = model?.providers || {};
-    return Boolean((p.unorouter && p.tokenmurah) || p.imageHub?.hasCivitai && p.imageHub?.hasHorde);
+    const aiGatewayCount = [p.unorouter, p.tokenmurah, p.xkiro].filter(Boolean).length;
+    const tmTargetCount = Array.isArray(p.tokenmurah?.targets)
+        ? p.tokenmurah.targets.length
+        : (p.tokenmurah ? 1 : 0);
+    const hasHubAndCloud = Boolean(p.imageHub && (p.unorouter || p.tokenmurah));
+    return Boolean(aiGatewayCount >= 2 || tmTargetCount >= 2 || hasHubAndCloud || (p.imageHub?.hasCivitai && p.imageHub?.hasHorde));
 }
 
 function getPublicCatalogStats(state = catalogState) {
-    const models = Array.isArray(state?.models) ? state.models : [];
+    const models = (Array.isArray(state?.models) ? state.models : []).filter(hasValidModelPricing);
     let chatModels = 0;
     let imageModels = 0;
     let embeddingModels = 0;
     let freeModels = 0;
+    let uncensoredModels = 0;
     let highAvailabilityCount = 0;
 
     for (const m of models) {
@@ -121,6 +160,7 @@ function getPublicCatalogStats(state = catalogState) {
         else if (m.category === 'image') imageModels += 1;
         else if (m.category === 'embedding') embeddingModels += 1;
         if (m.pricing?.isFree) freeModels += 1;
+        if (isUncensoredModel(m)) uncensoredModels += 1;
         if (isModelHighAvailability(m)) highAvailabilityCount += 1;
     }
 
@@ -130,30 +170,37 @@ function getPublicCatalogStats(state = catalogState) {
         imageModels,
         embeddingModels,
         freeModels,
+        uncensoredModels,
         highAvailabilityCount
     };
 }
 
-function buildCapabilities(id, category, pricingMeta, unoModel, tmModel) {
+function buildCapabilities(id, category, pricingMeta, unoModel, tmModel, xkModel = null) {
     const meta = pricingMeta?.metadata || {};
+    const xkCaps = xkModel?.capabilities || {};
     const inputMod = Array.isArray(meta.inputModalities)
         ? meta.inputModalities.map(v => String(v).toLowerCase())
         : ['text'];
     const outputMod = Array.isArray(meta.outputModalities)
         ? meta.outputModalities.map(v => String(v).toLowerCase())
         : [category === 'image' ? 'image' : 'text'];
-    const endpoints = unoModel?.supported_endpoint_types || pricingMeta?.supported_endpoint_types || ['openai'];
+    const endpoints = unoModel?.supported_endpoint_types || pricingMeta?.supported_endpoint_types || (xkModel ? ['openai', 'anthropic'] : ['openai']);
 
-    const lower = String(id || '').toLowerCase();
+    const lower = stripTokenMurahCheapPrefix(id).toLowerCase();
     const visionCapable =
+        xkCaps.vision === true ||
         inputMod.includes('image') ||
-        /(gpt-4o|gpt-5|gpt-6|claude-sonnet|claude-opus|claude-haiku|claude-fable|gemini-|qwen.*vl|qwen.*omni|glm-5v|minimax)/i.test(lower);
+        /(gpt-4o|gpt-5|gpt-6|claude-sonnet|claude-opus|claude-haiku|claude-fable|gemini-|qwen.*vl|qwen.*omni|glm-5v|minimax|aya-vision|command-a-vision)/i.test(lower);
     const toolsCapable =
-        category === 'chat' &&
-        !endpoints.includes('aihorde') &&
-        !/(embedding|tts|whisper)/i.test(lower);
+        xkCaps.tools !== undefined
+            ? Boolean(xkCaps.tools)
+            : (category === 'chat' &&
+                !endpoints.includes('aihorde') &&
+                !/(embedding|tts|whisper)/i.test(lower));
     const reasoningCapable =
-        /(thinking|reasoner|deepseek-r1|deepseek-v4|o1|o3|o4|claude-opus|claude-sonnet|gpt-5|gpt-6|gemini-3|gemini-4|grok-4|qwen3|qwen4|glm-5)/i.test(lower);
+        xkCaps.reasoning !== undefined
+            ? Boolean(xkCaps.reasoning)
+            : /(thinking|reasoner|deepseek-r1|deepseek-v4|o1|o3|o4|claude-opus|claude-sonnet|gpt-5|gpt-6|gemini-3|gemini-4|grok-4|qwen3|qwen4|glm-5)/i.test(lower);
 
     return {
         category,
@@ -163,7 +210,8 @@ function buildCapabilities(id, category, pricingMeta, unoModel, tmModel) {
         supportsTools: toolsCapable,
         supportsVision: visionCapable,
         supportsReasoning: reasoningCapable,
-        supportsImg2Img: category === 'image' && Boolean(meta.imageParams?.supportsSeedImage || tmModel?.media_rates?.reference_image_idr || /(gemini-.*image|gpt-image|gpt-4o-image|seedream|nano-banana)/i.test(lower)),
+        supportsImg2Img: category === 'image' && Boolean(meta.imageParams?.supportsSeedImage || tmModel?.media_rates?.reference_image_idr || /(gemini-.*image|gpt-image|gpt-4o-image|seedream|nano-banana|grok-imagine-image)/i.test(lower)),
+        isUncensored: isUncensoredName(id) || isUncensoredName(tmModel?.display_name),
         endpoints
     };
 }
@@ -188,6 +236,7 @@ function buildCatalogFromRaw({
     unoPricingData = null,
     tmRegularModels = [],
     tmCheapModels = [],
+    xkiroModels = [],
     config = getConfig()
 }) {
     const overridesMap = loadPricingOverrides();
@@ -204,15 +253,65 @@ function buildCatalogFromRaw({
         });
     }
 
-    // Merge TokenMurah regular + cheap model lists
+    // Merge TokenMurah regular + cheap model lists while preserving source key tier
     const tmById = new Map();
-    for (const m of [...tmRegularModels, ...tmCheapModels]) {
+    const tmCombinedRaw = [
+        ...tmRegularModels.map(m => ({ ...m, _sourceKeyTier: m?.key_tier || 'performance' })),
+        ...tmCheapModels.map(m => ({ ...m, _sourceKeyTier: m?.key_tier || 'cheap' }))
+    ];
+    for (const m of tmCombinedRaw) {
         const id = String(m?.id || m?.name || '').trim();
         if (!id) continue;
         if (!tmById.has(id)) {
             tmById.set(id, m);
         }
     }
+
+    const getTmTargetSortScore = (target) => {
+        const p = target?.pricing;
+        if (!p) return Number.MAX_SAFE_INTEGER;
+        if (p.isFree) return 0;
+        if (p.chargeType === 'per_request' || p.chargeType === 'per_second') {
+            return Number(p.perRequestIdr || 0) > 0 ? Number(p.perRequestIdr) : Number.MAX_SAFE_INTEGER;
+        }
+        const tokSum = Number(p.inputIdrPer1M || 0) + Number(p.outputIdrPer1M || 0);
+        return tokSum > 0 ? tokSum : Number.MAX_SAFE_INTEGER;
+    };
+
+    const attachTokenMurahTarget = (entry, target) => {
+        const existingTargets = Array.isArray(entry.providers.tokenmurah?.targets)
+            ? [...entry.providers.tokenmurah.targets]
+            : (entry.providers.tokenmurah?.id ? [{
+                id: entry.providers.tokenmurah.id,
+                keyTier: entry.providers.tokenmurah.keyTier || 'performance',
+                displayName: entry.providers.tokenmurah.displayName || entry.providers.tokenmurah.id,
+                pricing: entry.providers.tokenmurah.pricing || null
+            }] : []);
+
+        const sig = `${target.id}|${target.keyTier}`;
+        if (!existingTargets.some(t => `${t.id}|${t.keyTier}` === sig)) {
+            existingTargets.push(target);
+        }
+
+        existingTargets.sort((a, b) => {
+            const diff = getTmTargetSortScore(a) - getTmTargetSortScore(b);
+            if (diff !== 0) return diff;
+            // On equal price, prefer performance over cheap
+            const rankA = String(a.keyTier).toLowerCase() === 'performance' ? 0 : 1;
+            const rankB = String(b.keyTier).toLowerCase() === 'performance' ? 0 : 1;
+            return rankA - rankB;
+        });
+
+        const primary = existingTargets[0];
+        entry.providers.tokenmurah = {
+            id: primary.id,
+            keyTier: primary.keyTier,
+            displayName: primary.displayName,
+            pricing: primary.pricing,
+            targets: existingTargets
+        };
+        entry._tmPricing = primary.pricing;
+    };
 
     const entries = [];
     const byCanonicalId = new Map();
@@ -245,7 +344,8 @@ function buildCatalogFromRaw({
         }
     };
 
-    // 1. Ingest ALL UnoRouter models as canonical entries
+    // 1. Ingest UnoRouter models as canonical entries (excluding UnoRouter free models unless explicitly enabled)
+    let unoIngestedCount = 0;
     for (const m of unoModels) {
         const id = String(m?.id || m?.name || '').trim();
         if (!id) continue;
@@ -253,9 +353,19 @@ function buildCatalogFromRaw({
         const pricingRow = unoPricingByName.get(id) || null;
         const unoPricing = pricingRow
             ? parseUnoRouterPricing(pricingRow, groupRatioMap, config)
-            : id.toLowerCase().endsWith(':free')
+            : id.toLowerCase().includes(':free')
                 ? parseUnoRouterPricing({ model_name: id, is_free: true, quota_type: 0, model_ratio: 0 }, groupRatioMap, config)
                 : null;
+
+        const isUnoFree =
+            id.toLowerCase().includes(':free') ||
+            m?.is_free === true ||
+            pricingRow?.is_free === true ||
+            unoPricing?.isFree === true;
+
+        if (isUnoFree && !config.unoRouterIncludeFreeModels) {
+            continue;
+        }
 
         const category = inferCategory(id, pricingRow, m);
         const capabilities = buildCapabilities(id, category, pricingRow, m, null);
@@ -280,30 +390,51 @@ function buildCatalogFromRaw({
                     id,
                     pricing: unoPricing
                 },
-                tokenmurah: null
+                tokenmurah: null,
+                xkiro: null
             },
             _unoPricing: unoPricing,
             _tmPricing: null,
+            _xkPricing: null,
             pricing: null
         };
 
         entries.push(entry);
         byCanonicalId.set(id, entry);
         registerAliases(entry, [id, ...curatedAliases]);
+        unoIngestedCount += 1;
     }
 
     // 2. Match TokenMurah models to existing UnoRouter canonical entries or create TokenMurah-only entries
     let mappedCrossProvider = 0;
     for (const tmModel of tmById.values()) {
         const tmId = String(tmModel.id || tmModel.name || '').trim();
+        const cleanTmId = toCanonicalTokenMurahId(tmId);
         const tmLower = tmId.toLowerCase();
+        const cleanLower = cleanTmId.toLowerCase();
         const tmNorm = normalizeModelKey(tmId);
         const tmPricing = parseTokenMurahPricing(tmModel, config);
+        if (!tmPricing) continue;
 
-        let matchedEntry = byCanonicalId.get(tmId) || byAliasLower.get(tmLower) || null;
+        const tmCategory = inferCategory(cleanTmId, null, null, tmModel);
+        const tmIsUncensored = isUncensoredName(tmId) || isUncensoredName(tmModel.display_name);
+        const tmKeyTier = String(tmModel.key_tier || tmModel._sourceKeyTier || 'performance').toLowerCase();
+        const tmTarget = {
+            id: tmId,
+            keyTier: tmKeyTier,
+            displayName: tmModel.display_name || cleanTmId,
+            pricing: tmPricing
+        };
+
+        let matchedEntry =
+            byCanonicalId.get(tmId) ||
+            byCanonicalId.get(cleanTmId) ||
+            byAliasLower.get(tmLower) ||
+            byAliasLower.get(cleanLower) ||
+            null;
 
         if (!matchedEntry) {
-            const curatedGroup = curatedIndex.get(tmLower);
+            const curatedGroup = curatedIndex.get(tmLower) || curatedIndex.get(cleanLower);
             if (curatedGroup) {
                 for (const candidate of curatedGroup) {
                     matchedEntry = byAliasLower.get(candidate.toLowerCase());
@@ -317,58 +448,163 @@ function buildCatalogFromRaw({
         }
 
         if (matchedEntry) {
-            if (!matchedEntry.providers.tokenmurah) {
+            const entryIsUncensored = isUncensoredModel(matchedEntry);
+            // Strictly prevent merging uncensored with non-uncensored or across different categories
+            if (tmIsUncensored !== entryIsUncensored || matchedEntry.category !== tmCategory) {
+                matchedEntry = null;
+            }
+            // Keep uncensored image models strictly separate (do not merge duplicate uncensored image models)
+            if (matchedEntry && tmCategory === 'image' && (tmIsUncensored || entryIsUncensored)) {
+                matchedEntry = null;
+            }
+        }
+
+        if (matchedEntry) {
+            if (!matchedEntry.providers.tokenmurah && matchedEntry.providers.unorouter) {
                 mappedCrossProvider += 1;
             }
-            matchedEntry.providers.tokenmurah = {
-                id: tmId,
-                keyTier: tmModel.key_tier || 'performance',
-                displayName: tmModel.display_name || tmId,
-                pricing: tmPricing
-            };
-            matchedEntry._tmPricing = tmPricing;
+            attachTokenMurahTarget(matchedEntry, tmTarget);
             matchedEntry.aliases.add(tmId);
+            if (cleanTmId !== tmId) matchedEntry.aliases.add(cleanTmId);
             if (tmModel.display_name) matchedEntry.aliases.add(tmModel.display_name);
-            registerAliases(matchedEntry, [tmId, tmModel.display_name]);
+            registerAliases(matchedEntry, [tmId, cleanTmId, tmModel.display_name]);
             // Update img2img capability if TokenMurah specifies reference_image_idr
             if (tmModel.media_rates?.reference_image_idr) {
                 matchedEntry.capabilities.supportsImg2Img = true;
             }
         } else {
-            const category = inferCategory(tmId, null, null);
-            const capabilities = buildCapabilities(tmId, category, null, null, tmModel);
-            const contextLength = inferContextLength(tmId, null);
-            const maxCompletionTokens = inferMaxCompletionTokens(category, null);
-            const curatedAliases = curatedIndex.get(tmLower) || [];
+            const curatedAliases = curatedIndex.get(cleanLower) || curatedIndex.get(tmLower) || [];
+            let canonicalId = (!tmIsUncensored && curatedAliases.length) ? curatedAliases[0] : cleanTmId;
+            if (byCanonicalId.has(canonicalId)) {
+                canonicalId = byCanonicalId.has(cleanTmId) ? tmId : cleanTmId;
+            }
+
+            const capabilities = buildCapabilities(canonicalId, tmCategory, null, null, tmModel);
+            const contextLength = inferContextLength(canonicalId, null);
+            const maxCompletionTokens = inferMaxCompletionTokens(tmCategory, null);
             const entry = {
-                id: tmId,
+                id: canonicalId,
                 object: 'model',
                 created: Number(tmModel.created || Math.floor(Date.now() / 1000)),
-                owned_by: inferModelOwner(tmId, tmModel.owned_by),
-                display_name: tmModel.display_name || tmId,
+                owned_by: inferModelOwner(canonicalId, tmModel.owned_by),
+                display_name: tmModel.display_name || canonicalId,
                 description: '',
+                category: tmCategory,
+                context_length: contextLength,
+                max_completion_tokens: maxCompletionTokens,
+                capabilities,
+                aliases: new Set([canonicalId, tmId, ...(cleanTmId !== canonicalId ? [cleanTmId] : []), ...curatedAliases]),
+                providers: {
+                    unorouter: null,
+                    tokenmurah: {
+                        id: tmTarget.id,
+                        keyTier: tmTarget.keyTier,
+                        displayName: tmTarget.displayName,
+                        pricing: tmTarget.pricing,
+                        targets: [tmTarget]
+                    },
+                    xkiro: null
+                },
+                _unoPricing: null,
+                _tmPricing: tmPricing,
+                _xkPricing: null,
+                pricing: null
+            };
+            entries.push(entry);
+            byCanonicalId.set(canonicalId, entry);
+            registerAliases(entry, [canonicalId, tmId, cleanTmId, tmModel.display_name, ...curatedAliases]);
+        }
+    }
+
+    // 2.5. Ingest available xKiro models (free tier models + any unlocked paid models)
+    let xkiroIngestedCount = 0;
+    const isEntryCurrentlyFree = (entry) => {
+        const list = [entry?._unoPricing, entry?._tmPricing, entry?._xkPricing].filter(Boolean);
+        return list.length > 0 && list.every(p => p.isFree);
+    };
+
+    for (const xkModel of xkiroModels) {
+        const xkId = String(xkModel?.id || xkModel?.name || '').trim();
+        if (!xkId) continue;
+        // Skip models that this xKiro key cannot access (e.g. payment_required / plan_tier_too_low)
+        if (xkModel?.access && xkModel.access.available === false) continue;
+
+        const xkPricing = parseXkiroPricing(xkModel, config);
+        if (!xkPricing) continue;
+
+        const xkLower = xkId.toLowerCase();
+        const canonicalXkId = xkPricing.isFree && !xkLower.includes(':free')
+            ? `${xkId}:free`
+            : xkId;
+        const canonicalXkLower = canonicalXkId.toLowerCase();
+        const xkNorm = normalizeModelKey(canonicalXkId);
+
+        let matchedEntry = byCanonicalId.get(canonicalXkId) || byCanonicalId.get(xkId) || byAliasLower.get(canonicalXkLower) || byAliasLower.get(xkLower) || null;
+        if (!matchedEntry && xkNorm !== '|') {
+            matchedEntry = byNormalizedKey.get(xkNorm) || null;
+        }
+        // Strictly prevent merging a free model with a paid model (or vice versa)
+        if (matchedEntry && isEntryCurrentlyFree(matchedEntry) !== Boolean(xkPricing.isFree)) {
+            matchedEntry = null;
+        }
+
+        const extraAliases = canonicalXkId !== xkId ? [xkId] : [];
+
+        if (matchedEntry) {
+            if (!matchedEntry.providers.xkiro) {
+                mappedCrossProvider += 1;
+            }
+            matchedEntry.providers.xkiro = {
+                id: xkId,
+                displayName: xkModel.display_name || canonicalXkId,
+                pricing: xkPricing
+            };
+            matchedEntry._xkPricing = xkPricing;
+            matchedEntry.aliases.add(canonicalXkId);
+            matchedEntry.aliases.add(xkId);
+            if (xkModel.display_name) matchedEntry.aliases.add(xkModel.display_name);
+            registerAliases(matchedEntry, [canonicalXkId, xkId, xkModel.display_name]);
+        } else {
+            const modality = String(xkModel.modality || '').toLowerCase();
+            const category = ['chat', 'image', 'embedding', 'audio', 'video'].includes(modality)
+                ? modality
+                : inferCategory(xkId, null, null);
+            const capabilities = buildCapabilities(xkId, category, null, null, null, xkModel);
+            const contextLength = Number(xkModel.context_length || xkModel.effective_context_length || 0) || inferContextLength(xkId, null);
+            const maxCompletionTokens = Number(xkModel.max_output_tokens || 0) || inferMaxCompletionTokens(category, null);
+            const curatedAliases = curatedIndex.get(canonicalXkLower) || curatedIndex.get(xkLower) || [];
+
+            const entry = {
+                id: canonicalXkId,
+                object: 'model',
+                created: Number(xkModel.created || Math.floor(Date.now() / 1000)),
+                owned_by: inferModelOwner(canonicalXkId, xkModel.owned_by),
+                display_name: xkModel.display_name || canonicalXkId,
+                description: xkModel.description || (xkPricing.isFree ? 'Free AI model via Shiroko Gateway (daily per-user quota applies)' : ''),
                 category,
                 context_length: contextLength,
                 max_completion_tokens: maxCompletionTokens,
                 capabilities,
-                aliases: new Set([tmId, ...curatedAliases]),
+                aliases: new Set([canonicalXkId, ...extraAliases, ...(xkModel.display_name ? [xkModel.display_name] : []), ...curatedAliases]),
                 providers: {
                     unorouter: null,
-                    tokenmurah: {
-                        id: tmId,
-                        keyTier: tmModel.key_tier || 'performance',
-                        displayName: tmModel.display_name || tmId,
-                        pricing: tmPricing
+                    tokenmurah: null,
+                    xkiro: {
+                        id: xkId,
+                        displayName: xkModel.display_name || canonicalXkId,
+                        pricing: xkPricing
                     }
                 },
                 _unoPricing: null,
-                _tmPricing: tmPricing,
+                _tmPricing: null,
+                _xkPricing: xkPricing,
                 pricing: null
             };
             entries.push(entry);
-            byCanonicalId.set(tmId, entry);
-            registerAliases(entry, [tmId, tmModel.display_name, ...curatedAliases]);
+            byCanonicalId.set(canonicalXkId, entry);
+            registerAliases(entry, [canonicalXkId, ...extraAliases, xkModel.display_name, ...curatedAliases]);
         }
+        xkiroIngestedCount += 1;
     }
 
     // 3. Compute unified pricing for every canonical entry
@@ -378,7 +614,8 @@ function buildCatalogFromRaw({
             entry._tmPricing,
             config,
             entry.id,
-            overridesMap
+            overridesMap,
+            entry._xkPricing
         );
         const finalized = {
             id: entry.id,
@@ -398,12 +635,18 @@ function buildCatalogFromRaw({
         return finalized;
     });
 
-    // Append curated free AI Image Hub models (Civitai + AI Horde community fallback)
-    const existingIds = new Set(finalizedModels.map(m => m.id));
+    // Append curated AI Image Hub models (Civitai + AI Horde community fallback)
+    // If an identical non-uncensored image model already exists in cloud catalog, attach Image Hub as fallback
+    const finalizedById = new Map(finalizedModels.map(m => [m.id, m]));
     for (const hubEntry of buildImageHubCatalogEntries(config)) {
-        if (!existingIds.has(hubEntry.id)) {
+        const existing = finalizedById.get(hubEntry.id);
+        if (!existing) {
             finalizedModels.push(hubEntry);
-            existingIds.add(hubEntry.id);
+            finalizedById.set(hubEntry.id, hubEntry);
+        } else if (existing.category === 'image' && !isUncensoredModel(existing) && !isUncensoredModel(hubEntry)) {
+            existing.providers.imageHub = hubEntry.providers.imageHub;
+            existing.aliases = [...new Set([...(existing.aliases || []), ...(hubEntry.aliases || [])])];
+            existing.high_availability = isModelHighAvailability(existing);
         }
     }
 
@@ -431,8 +674,9 @@ function buildCatalogFromRaw({
         byAliasLower: finalAliasLower,
         byNormalizedKey: finalNormalized,
         stats: {
-            unorouterCount: unoModels.length,
+            unorouterCount: unoIngestedCount,
             tokenmurahCount: tmById.size,
+            xkiroCount: xkiroIngestedCount,
             totalCanonical: finalizedModels.length,
             mappedCrossProvider
         }
@@ -482,14 +726,25 @@ async function syncCatalog({ force = false } = {}) {
             tasks.push(Promise.resolve({ data: [] }));
         }
 
-        const [unoModelsRes, unoPricingRes, tmRegRes, tmCheapRes] = await Promise.all(tasks);
+        if (config.xkiroKeys.length) {
+            tasks.push(
+                fetchJsonWithTimeout(`${config.xkiroBaseUrl}/models`, {
+                    Authorization: `Bearer ${config.xkiroKeys[0]}`
+                }).catch(err => ({ _err: err.message }))
+            );
+        } else {
+            tasks.push(Promise.resolve({ data: [] }));
+        }
+
+        const [unoModelsRes, unoPricingRes, tmRegRes, tmCheapRes, xkiroRes] = await Promise.all(tasks);
 
         const unoModels = Array.isArray(unoModelsRes?.data) ? unoModelsRes.data : [];
         const tmRegModels = Array.isArray(tmRegRes?.data) ? tmRegRes.data : [];
         const tmCheapModels = Array.isArray(tmCheapRes?.data) ? tmCheapRes.data : [];
+        const xkiroModels = Array.isArray(xkiroRes?.data) ? xkiroRes.data : [];
 
-        if (!unoModels.length && !tmRegModels.length && !tmCheapModels.length && catalogState.models.length) {
-            catalogState.syncError = unoModelsRes?._err || tmRegRes?._err || 'No models returned during sync';
+        if (!unoModels.length && !tmRegModels.length && !tmCheapModels.length && !xkiroModels.length && catalogState.models.length) {
+            catalogState.syncError = unoModelsRes?._err || tmRegRes?._err || xkiroRes?._err || 'No models returned during sync';
             return catalogState;
         }
 
@@ -498,12 +753,13 @@ async function syncCatalog({ force = false } = {}) {
             unoPricingData: unoPricingRes,
             tmRegularModels: tmRegModels,
             tmCheapModels,
+            xkiroModels,
             config
         });
 
         catalogState = {
             lastSyncedAt: new Date().toISOString(),
-            syncError: unoModelsRes?._err || null,
+            syncError: unoModelsRes?._err || xkiroRes?._err || null,
             ...built
         };
 
@@ -582,7 +838,8 @@ function resolveModel(requestedId) {
         passthrough: true,
         providers: {
             unorouter: { id: raw, pricing: null },
-            tokenmurah: null
+            tokenmurah: null,
+            xkiro: null
         },
         pricing: null
     };
@@ -633,6 +890,7 @@ function formatOpenAIModelItem(model) {
         },
         supported_parameters: supportedParameters,
         aliases: model.aliases,
+        is_uncensored: isUncensoredModel(model),
         high_availability: isModelHighAvailability(model),
         capabilities: model.capabilities,
         pricing: {
@@ -658,7 +916,7 @@ function formatOpenAIModelItem(model) {
 function getOpenAIModelList() {
     return {
         object: 'list',
-        data: catalogState.models.map(formatOpenAIModelItem)
+        data: catalogState.models.filter(hasValidModelPricing).map(formatOpenAIModelItem)
     };
 }
 
@@ -685,11 +943,14 @@ function getPricingTable(filters = {}) {
     const haOnly = filters.ha === 'true' || filters.ha === true || filters.provider === 'both';
     const capability = String(filters.capability || '').trim().toLowerCase();
     const onlyFree = filters.free === 'true' || filters.free === true;
+    const onlyUncensored = filters.uncensored === 'true' || filters.uncensored === true || type === 'uncensored';
 
     const items = catalogState.models
         .filter(m => {
-            if (q && !m.id.toLowerCase().includes(q) && !m.aliases.some(a => a.toLowerCase().includes(q))) return false;
-            if (type && m.category !== type) return false;
+            if (!hasValidModelPricing(m)) return false;
+            if (q && !m.id.toLowerCase().includes(q) && !String(m.display_name || '').toLowerCase().includes(q) && !m.aliases.some(a => a.toLowerCase().includes(q))) return false;
+            if (type && type !== 'uncensored' && m.category !== type) return false;
+            if (onlyUncensored && !isUncensoredModel(m)) return false;
             if (haOnly && !isModelHighAvailability(m)) return false;
             if (capability === 'tools' && !m.capabilities?.supportsTools) return false;
             if (capability === 'vision' && !m.capabilities?.supportsVision) return false;
@@ -700,8 +961,10 @@ function getPricingTable(filters = {}) {
         })
         .map(m => ({
             id: m.id,
+            display_name: m.display_name || m.id,
             owned_by: m.owned_by,
             category: m.category,
+            is_uncensored: isUncensoredModel(m),
             context_length: m.context_length,
             aliases: m.aliases,
             high_availability: isModelHighAvailability(m),
@@ -720,6 +983,7 @@ function getPricingTable(filters = {}) {
 function buildOpenCodeConfig(baseUrl, apiKey = '{env:SHIROKO_API_KEY}') {
     const chatModels = {};
     for (const m of catalogState.models) {
+        if (!hasValidModelPricing(m)) continue;
         if (m.category !== 'chat') continue;
         chatModels[m.id] = {
             name: m.display_name || m.id,
@@ -755,6 +1019,7 @@ module.exports = {
     buildCatalogFromRaw,
     getCatalogState,
     getPublicCatalogStats,
+    isUncensoredModel,
     resolveModel,
     formatOpenAIModelItem,
     getOpenAIModelList,
