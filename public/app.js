@@ -4763,28 +4763,56 @@
   }
 
   let activeQrisInvoice = null;
+  let activeQrisPollTimer = null;
+
+  function stopActiveQrisPolling() {
+    if (activeQrisPollTimer) {
+      clearInterval(activeQrisPollTimer);
+      activeQrisPollTimer = null;
+    }
+  }
+
+  function startActiveQrisPolling(invoiceId) {
+    stopActiveQrisPolling();
+    if (!invoiceId) return;
+    activeQrisPollTimer = setInterval(async () => {
+      if (!state.currentUser || !activeQrisInvoice || activeQrisInvoice.id !== invoiceId || activeQrisInvoice.status !== 'pending') {
+        stopActiveQrisPolling();
+        return;
+      }
+      await openInvoiceQrisDetail(invoiceId, { sync: false, silentToast: true });
+    }, 5000);
+  }
 
   function renderActiveQrisInvoice(inv, qrDataUrl = '') {
     const emptyEl = $('qris-empty-state');
     const boxEl = $('qris-active-box');
     const badgeEl = $('qris-status-badge');
+    const autoFeedbackEl = $('qris-auto-feedback');
     if (!emptyEl || !boxEl) return;
 
     if (!inv) {
+      stopActiveQrisPolling();
       activeQrisInvoice = null;
       emptyEl.hidden = false;
       boxEl.hidden = true;
       if (badgeEl) badgeEl.hidden = true;
+      if (autoFeedbackEl) {
+        autoFeedbackEl.hidden = true;
+        autoFeedbackEl.textContent = '';
+      }
       return;
     }
 
+    const isBuatQris = inv.provider === 'buatqris';
     activeQrisInvoice = inv;
     emptyEl.hidden = true;
     boxEl.hidden = false;
 
     if (badgeEl) {
       badgeEl.hidden = false;
-      badgeEl.textContent = String(inv.status || 'pending').toUpperCase();
+      const statusLabel = String(inv.status || 'pending').toUpperCase();
+      badgeEl.textContent = inv.is_test ? `${statusLabel} · SANDBOX` : statusLabel;
       badgeEl.className = inv.status === 'paid'
         ? 'badge badge-free'
         : inv.status === 'waiting_approval'
@@ -4798,6 +4826,8 @@
     if ($('qris-base-amount')) $('qris-base-amount').textContent = formatIdr(inv.base_amount_idr);
     if ($('qris-unique-row')) $('qris-unique-row').hidden = !(inv.unique_code > 0);
     if ($('qris-unique-amount')) $('qris-unique-amount').textContent = `+${formatIdr(inv.unique_code)}`;
+    if ($('qris-fee-row')) $('qris-fee-row').hidden = !(inv.fee_by === 'buyer' && inv.admin_fee_idr > 0);
+    if ($('qris-fee-amount')) $('qris-fee-amount').textContent = `+${formatIdr(inv.admin_fee_idr)}`;
     if ($('qris-total-amount')) $('qris-total-amount').textContent = formatIdr(inv.total_amount_idr);
     if ($('qris-expires-at')) {
       $('qris-expires-at').textContent = new Date(inv.expires_at).toLocaleTimeString('id-ID', {
@@ -4805,13 +4835,56 @@
         minute: '2-digit'
       }) + ' WIB';
     }
-    if ($('qris-qr-img') && qrDataUrl) {
-      $('qris-qr-img').src = qrDataUrl;
+
+    const effectiveQrSrc = qrDataUrl || inv.qris_image || inv.qr_url || '';
+    if ($('qris-qr-img') && effectiveQrSrc) {
+      $('qris-qr-img').src = effectiveQrSrc;
     }
+
+    const copyBtn = $('btn-copy-qris-str');
+    if (copyBtn) {
+      copyBtn.hidden = !inv.qris_string;
+    }
+
+    const payUrlBtn = $('btn-open-payment-url');
+    if (payUrlBtn) {
+      if (inv.payment_url) {
+        payUrlBtn.href = inv.payment_url;
+        payUrlBtn.hidden = false;
+      } else {
+        payUrlBtn.href = '#';
+        payUrlBtn.hidden = true;
+      }
+    }
+
     const proofForm = $('topup-proof-form');
     if (proofForm) {
-      proofForm.hidden = inv.status !== 'pending' && inv.status !== 'waiting_approval';
+      proofForm.hidden = isBuatQris || (inv.status !== 'pending' && inv.status !== 'waiting_approval');
     }
+
+    if (autoFeedbackEl) {
+      if (isBuatQris) {
+        autoFeedbackEl.hidden = false;
+        if (inv.status === 'pending') {
+          autoFeedbackEl.textContent = inv.is_test
+            ? 'Mode Sandbox Aktif: pembayaran uji coba otomatis terverifikasi via webhook BuatQris.'
+            : 'Verifikasi Otomatis Aktif: scan QRIS dengan nominal persis. Saldo masuk otomatis begitu pembayaran diterima.';
+        } else if (inv.status === 'paid') {
+          autoFeedbackEl.textContent = inv.is_test
+            ? `[SANDBOX] Transaksi uji coba selesai (${inv.approved_by || 'buatqris_sandbox'}).`
+            : `Pembayaran diterima otomatis & saldo telah masuk (${inv.approved_by || 'buatqris_webhook'}).`;
+        } else {
+          autoFeedbackEl.textContent = `Invoice berstatus ${String(inv.status || '').toUpperCase()}. Buat invoice baru untuk melakukan top-up.`;
+        }
+      } else if (inv.status === 'paid') {
+        autoFeedbackEl.hidden = false;
+        autoFeedbackEl.textContent = `Pembayaran selesai & saldo telah masuk (${inv.approved_by || 'admin'}).`;
+      } else {
+        autoFeedbackEl.hidden = true;
+        autoFeedbackEl.textContent = '';
+      }
+    }
+
     const submitProofBtn = $('btn-submit-topup-proof');
     if (submitProofBtn) {
       submitProofBtn.disabled = false;
@@ -4820,7 +4893,9 @@
         : 'Kirim Bukti Pembayaran';
     }
     if ($('topup-proof-feedback')) {
-      if (inv.status === 'waiting_approval') {
+      if (isBuatQris) {
+        $('topup-proof-feedback').textContent = '';
+      } else if (inv.status === 'waiting_approval') {
         $('topup-proof-feedback').textContent = inv.bot_notified
           ? 'Bukti terkirim ke WhatsApp Admin. Menunggu ACC (,acc).'
           : 'Bukti tersimpan. Menunggu ACC Admin di Panel Admin / WhatsApp.';
@@ -4830,14 +4905,22 @@
         $('topup-proof-feedback').textContent = '';
       }
     }
+
+    if (isBuatQris && inv.status === 'pending') {
+      startActiveQrisPolling(inv.id);
+    } else {
+      stopActiveQrisPolling();
+    }
   }
 
-  async function openInvoiceQrisDetail(invoiceId) {
+  async function openInvoiceQrisDetail(invoiceId, { sync = false, silentToast = false } = {}) {
     try {
-      const res = await fetch(`/api/user/topup/invoices/${encodeURIComponent(invoiceId)}`, {
+      const prevStatus = activeQrisInvoice?.id === invoiceId ? activeQrisInvoice.status : null;
+      const suffix = sync ? '?sync=1' : '';
+      const res = await fetch(`/api/user/topup/invoices/${encodeURIComponent(invoiceId)}${suffix}`, {
         credentials: 'same-origin'
       });
-      if (!res.ok) return;
+      if (!res.ok) return null;
       const data = await res.json();
       if ($('qris-merchant') && data.merchant_name) {
         $('qris-merchant').textContent = `${data.merchant_name} (${data.merchant_city || 'Indonesia'})`;
@@ -4846,8 +4929,18 @@
       if (data.invoice?.status === 'paid' && state.currentUser) {
         state.currentUser.balance_idr = data.balance_idr;
         updateAuthButton();
+        if (prevStatus && prevStatus !== 'paid') {
+          await loadTopupConfigAndInvoices();
+          await loadUserUsage();
+          if (!silentToast) showToast('Pembayaran QRIS berhasil dikonfirmasi!');
+        }
+      } else if (sync && data.sync_rate_limited && !silentToast) {
+        showToast(`Status baru saja dicek. Coba lagi dalam ${data.retry_after || 20} detik.`);
       }
-    } catch {}
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   async function loadTopupConfigAndInvoices() {
@@ -4881,9 +4974,20 @@
           $('topup-amount-input').max = String(cfg.maxAmountIdr || 5000000);
         }
         if ($('topup-config-sub')) {
-          $('topup-config-sub').textContent = cfg.qrisEnabled
-            ? `Minimal ${formatIdr(cfg.minAmountIdr)} · Masa berlaku ${cfg.ttlMinutes} menit`
-            : 'STATIC_QRIS belum dikonfigurasi oleh admin server.';
+          if (!cfg.qrisEnabled) {
+            $('topup-config-sub').textContent = 'Pembayaran QRIS belum dikonfigurasi oleh admin server.';
+          } else if (cfg.provider === 'buatqris') {
+            $('topup-config-sub').textContent = `Minimal ${formatIdr(cfg.minAmountIdr)} · Verifikasi otomatis BuatQris${cfg.testMode ? ' (SANDBOX)' : ''}`;
+          } else {
+            $('topup-config-sub').textContent = `Minimal ${formatIdr(cfg.minAmountIdr)} · Masa berlaku ${cfg.ttlMinutes} menit`;
+          }
+        }
+        if ($('topup-flow-note')) {
+          $('topup-flow-note').textContent = cfg.provider === 'buatqris'
+            ? (cfg.testMode
+              ? 'Mode Sandbox BuatQris aktif (test=1, tanpa uang asli). Pembayaran otomatis terverifikasi lewat webhook.'
+              : 'Scan QRIS atau buka halaman bayar dengan nominal persis. Saldo otomatis masuk setelah pembayaran terkonfirmasi.')
+            : 'Setelah scan QRIS, upload screenshot bukti transfer agar bot meneruskan laporan ke Admin untuk di-ACC. Saldo otomatis masuk setelah disetujui.';
         }
         if ($('btn-create-topup')) {
           $('btn-create-topup').disabled = !cfg.qrisEnabled;
@@ -5009,10 +5113,13 @@
 
     $('btn-check-topup-status')?.addEventListener('click', async () => {
       if (!activeQrisInvoice) return;
-      await openInvoiceQrisDetail(activeQrisInvoice.id);
+      const useSync = activeQrisInvoice.provider === 'buatqris' && activeQrisInvoice.status === 'pending';
+      const detail = await openInvoiceQrisDetail(activeQrisInvoice.id, { sync: useSync });
       await loadTopupConfigAndInvoices();
       await loadUserUsage();
-      showToast(`Status invoice: ${String(activeQrisInvoice?.status || 'pending').toUpperCase()}`);
+      if (!detail?.sync_rate_limited) {
+        showToast(`Status invoice: ${String(activeQrisInvoice?.status || 'pending').toUpperCase()}`);
+      }
     });
 
     $('topup-proof-form')?.addEventListener('submit', async (e) => {

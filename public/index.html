@@ -1459,6 +1459,10 @@
                       <span>Kode Unik</span>
                       <strong class="tabular" id="qris-unique-amount">+Rp0</strong>
                     </div>
+                    <div class="qris-meta-row" id="qris-fee-row" hidden>
+                      <span>Biaya Admin QRIS</span>
+                      <strong class="tabular" id="qris-fee-amount">+Rp0</strong>
+                    </div>
                     <div class="qris-meta-row is-total">
                       <span>Total Transfer</span>
                       <strong class="tabular" id="qris-total-amount">Rp0</strong>
@@ -1469,10 +1473,13 @@
                     </div>
                     <div class="form-actions">
                       <button type="button" class="btn btn-sm" id="btn-copy-qris-str">Salin String QRIS</button>
+                      <a class="btn btn-sm" id="btn-open-payment-url" href="#" target="_blank" rel="noopener noreferrer" hidden>Buka Halaman Bayar</a>
                       <button type="button" class="btn btn-sm" id="btn-check-topup-status">Cek Status</button>
                     </div>
                   </div>
                 </div>
+
+                <p class="muted small" id="qris-auto-feedback" hidden></p>
 
                 <form id="topup-proof-form" class="qris-proof-form stack-form">
                   <label class="field">

@@ -12,6 +12,7 @@ const adminRoutes = require('./routes/admin.routes');
 const authRoutes = require('./routes/auth.routes');
 const userRoutes = require('./routes/user.routes');
 const toolsRoutes = require('./routes/tools.routes');
+const { handleBuatQrisWebhook } = require('./routes/webhook.routes');
 
 const EXPOSED_HEADERS = [
     'X-Request-Id',
@@ -90,6 +91,10 @@ function createApp() {
         };
         return cors(delegateOptions)(req, res, next);
     });
+
+    // Verifikasi HMAC BuatQris wajib memakai raw body sebelum express.json() berjalan.
+    app.post('/api/webhooks/buatqris', express.raw({ type: '*/*', limit: '256kb' }), handleBuatQrisWebhook);
+
     app.use(express.json({ limit: config.bodyLimit }));
     app.use(express.urlencoded({ extended: true, limit: config.bodyLimit }));
     app.use(attachSession);

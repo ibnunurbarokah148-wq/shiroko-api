@@ -75,6 +75,27 @@ function loadConfig(overrides = {}) {
         topupTtlMinutes: Math.max(5, Number(src.TOPUP_TTL_MINUTES || 30)),
         botWebhookUrl: String(src.BOT_WEBHOOK_URL || '').trim().replace(/\/+$/, ''),
         botWebhookSecret: String(src.BOT_WEBHOOK_SECRET || '').trim(),
+        buatqris: (() => {
+            const baseUrl = String(src.BUATQRIS_BASE_URL || 'https://api.buatqris.site').trim().replace(/\/+$/, '');
+            const accountId = String(src.BUATQRIS_ACCOUNT_ID || '').trim();
+            const secretToken = String(src.BUATQRIS_SECRET_TOKEN || '').trim();
+            const signingSecret = String(src.BUATQRIS_SIGNING_SECRET || '').trim();
+            const rawFeeBy = String(src.BUATQRIS_FEE_BY || 'buyer').trim().toLowerCase();
+            const feeBy = ['user', 'buyer'].includes(rawFeeBy) ? rawFeeBy : 'buyer';
+            return {
+                baseUrl,
+                accountId,
+                secretToken,
+                signingSecret,
+                feeBy,
+                method: String(src.BUATQRIS_METHOD || '').trim(),
+                qrisName: String(src.BUATQRIS_QRIS_NAME || '').trim(),
+                callbackUrl: String(src.BUATQRIS_CALLBACK_URL || '').trim(),
+                testMode: parseBool(src.BUATQRIS_TEST_MODE, false),
+                sandboxCreditBalance: parseBool(src.BUATQRIS_SANDBOX_CREDIT_BALANCE, false),
+                enabled: Boolean(accountId && secretToken)
+            };
+        })(),
 
         civitaiKeys: parseKeyList(src.CIVITAI_API_KEY),
         civitaiBaseUrl: String(src.CIVITAI_ORCHESTRATION_URL || 'https://orchestration.civitai.com/v2/consumer').replace(/\/+$/, ''),
@@ -134,6 +155,11 @@ function setConfigForTest(partial = {}) {
     cachedConfig = loadConfig({
         skipDotenv: true,
         AIHORDE_ENABLED: 'false',
+        BUATQRIS_ACCOUNT_ID: '',
+        BUATQRIS_SECRET_TOKEN: '',
+        BUATQRIS_SIGNING_SECRET: '',
+        BUATQRIS_TEST_MODE: 'false',
+        BUATQRIS_SANDBOX_CREDIT_BALANCE: 'false',
         ...partial
     });
     return cachedConfig;

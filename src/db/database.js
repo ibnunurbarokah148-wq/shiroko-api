@@ -181,6 +181,17 @@ function createTables() {
     ensureColumn('usage_logs', 'cache_write_tokens', 'INTEGER DEFAULT 0');
     ensureColumn('usage_logs', 'is_free', 'INTEGER DEFAULT 0');
 
+    ensureColumn('topup_invoices', 'provider', "TEXT DEFAULT 'static_qris'");
+    ensureColumn('topup_invoices', 'external_tx_id', 'TEXT');
+    ensureColumn('topup_invoices', 'qr_url', 'TEXT');
+    ensureColumn('topup_invoices', 'qris_image', 'TEXT');
+    ensureColumn('topup_invoices', 'payment_url', 'TEXT');
+    ensureColumn('topup_invoices', 'admin_fee_idr', 'REAL DEFAULT 0');
+    ensureColumn('topup_invoices', 'credit_amount_idr', 'REAL DEFAULT 0');
+    ensureColumn('topup_invoices', 'fee_by', 'TEXT');
+    ensureColumn('topup_invoices', 'qris_method', 'TEXT');
+    ensureColumn('topup_invoices', 'is_test', 'INTEGER DEFAULT 0');
+
     db.exec(`
         CREATE INDEX IF NOT EXISTS idx_email_verif_lookup ON email_verifications(email, purpose, created_at);
         CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
@@ -194,6 +205,7 @@ function createTables() {
         CREATE INDEX IF NOT EXISTS idx_usage_logs_key_free_date ON usage_logs(key_id, is_free, created_at);
         CREATE INDEX IF NOT EXISTS idx_topup_user_created ON topup_invoices(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_invoices(status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_topup_external_tx ON topup_invoices(external_tx_id);
     `);
 }
 
@@ -1159,7 +1171,15 @@ function getGlobalStats() {
 
 /* ==================== PAYG QRIS TOP-UP INVOICES ==================== */
 
-function formatTopupInvoiceRow(row, { includeProof = false } = {}) {
+const TOPUP_LIST_COLS = `
+    id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr,
+    qris_string, provider, external_tx_id, qr_url, payment_url, admin_fee_idr, credit_amount_idr,
+    fee_by, qris_method, is_test, status, proof_mime,
+    (proof_data_url IS NOT NULL AND proof_data_url != '') AS has_proof,
+    note, approved_by, rejection_reason, bot_notified, created_at, expires_at, paid_at
+`;
+
+function formatTopupInvoiceRow(row, { includeProof = false, includeQrisImage = false } = {}) {
     if (!row) return null;
     const formatted = {
         id: row.id,
@@ -1170,6 +1190,15 @@ function formatTopupInvoiceRow(row, { includeProof = false } = {}) {
         unique_code: Number(row.unique_code || 0),
         total_amount_idr: Number(row.total_amount_idr || 0),
         qris_string: row.qris_string || '',
+        provider: row.provider || 'static_qris',
+        external_tx_id: row.external_tx_id || null,
+        qr_url: row.qr_url || '',
+        payment_url: row.payment_url || '',
+        admin_fee_idr: Number(row.admin_fee_idr || 0),
+        credit_amount_idr: Number(row.credit_amount_idr || 0),
+        fee_by: row.fee_by || null,
+        qris_method: row.qris_method || null,
+        is_test: Boolean(row.is_test),
         status: row.status,
         proof_mime: row.proof_mime || null,
         has_proof: Boolean(row.has_proof !== undefined ? row.has_proof : row.proof_data_url),
@@ -1183,6 +1212,9 @@ function formatTopupInvoiceRow(row, { includeProof = false } = {}) {
     };
     if (includeProof) {
         formatted.proof_data_url = row.proof_data_url || null;
+    }
+    if (includeQrisImage) {
+        formatted.qris_image = row.qris_image || '';
     }
     return formatted;
 }
@@ -1221,7 +1253,17 @@ function createTopupInvoice({
     uniqueCode = 0,
     totalAmountIdr,
     qrisString = '',
-    expiresAt
+    expiresAt,
+    provider = 'static_qris',
+    externalTxId = null,
+    qrUrl = '',
+    qrisImage = '',
+    paymentUrl = '',
+    adminFeeIdr = 0,
+    creditAmountIdr = 0,
+    feeBy = null,
+    qrisMethod = null,
+    isTest = false
 }) {
     if (!db) throw new Error('Database has not been initialized.');
     const id = `INV-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -1229,8 +1271,10 @@ function createTopupInvoice({
     runStmt(
         `INSERT INTO topup_invoices (
             id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr,
-            qris_string, status, bot_notified, created_at, expires_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+            qris_string, provider, external_tx_id, qr_url, qris_image, payment_url,
+            admin_fee_idr, credit_amount_idr, fee_by, qris_method, is_test,
+            status, bot_notified, created_at, expires_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
         [
             id,
             userId,
@@ -1240,30 +1284,48 @@ function createTopupInvoice({
             Math.max(0, Math.round(Number(uniqueCode || 0))),
             Math.round(Number(totalAmountIdr || 0)),
             String(qrisString || ''),
+            String(provider || 'static_qris'),
+            externalTxId ? String(externalTxId).trim() : null,
+            String(qrUrl || ''),
+            String(qrisImage || ''),
+            String(paymentUrl || ''),
+            Math.max(0, Math.round(Number(adminFeeIdr || 0))),
+            Math.max(0, Math.round(Number(creditAmountIdr || 0))),
+            feeBy ? String(feeBy) : null,
+            qrisMethod ? String(qrisMethod) : null,
+            isTest ? 1 : 0,
             now,
             expiresAt
         ]
     );
-    return getTopupInvoiceById(id);
+    return getTopupInvoiceById(id, { includeQrisImage: true });
 }
 
-function getTopupInvoiceById(id, { includeProof = false } = {}) {
+function getTopupInvoiceById(id, { includeProof = false, includeQrisImage = false } = {}) {
     if (!db || !id) return null;
     expireOverdueTopupInvoices();
     const cols = includeProof
         ? `*`
-        : `id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr, qris_string, status, proof_mime, (proof_data_url IS NOT NULL AND proof_data_url != '') AS has_proof, note, approved_by, rejection_reason, bot_notified, created_at, expires_at, paid_at`;
+        : includeQrisImage
+            ? `${TOPUP_LIST_COLS}, qris_image`
+            : TOPUP_LIST_COLS;
     const row = queryOne(`SELECT ${cols} FROM topup_invoices WHERE id = ?`, [String(id).trim()]);
-    return formatTopupInvoiceRow(row, { includeProof });
+    return formatTopupInvoiceRow(row, { includeProof, includeQrisImage });
+}
+
+function getTopupInvoiceByExternalTxId(externalTxId, { includeQrisImage = false } = {}) {
+    if (!db || !externalTxId) return null;
+    expireOverdueTopupInvoices();
+    const cols = includeQrisImage ? `${TOPUP_LIST_COLS}, qris_image` : TOPUP_LIST_COLS;
+    const row = queryOne(`SELECT ${cols} FROM topup_invoices WHERE external_tx_id = ?`, [String(externalTxId).trim()]);
+    return formatTopupInvoiceRow(row, { includeQrisImage });
 }
 
 function listUserTopupInvoices(userId, limit = 25) {
     if (!db || !userId) return [];
     expireOverdueTopupInvoices();
     const rows = queryAll(
-        `SELECT id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr,
-                qris_string, status, proof_mime, (proof_data_url IS NOT NULL AND proof_data_url != '') AS has_proof,
-                note, approved_by, rejection_reason, bot_notified, created_at, expires_at, paid_at
+        `SELECT ${TOPUP_LIST_COLS}
          FROM topup_invoices
          WHERE user_id = ?
          ORDER BY created_at DESC
@@ -1280,9 +1342,7 @@ function listAllTopupInvoices({ status = '', limit = 60 } = {}) {
     const safeLimit = Math.max(1, Math.min(200, Number(limit || 60)));
     const rows = cleanStatus
         ? queryAll(
-            `SELECT id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr,
-                    qris_string, status, proof_mime, (proof_data_url IS NOT NULL AND proof_data_url != '') AS has_proof,
-                    note, approved_by, rejection_reason, bot_notified, created_at, expires_at, paid_at
+            `SELECT ${TOPUP_LIST_COLS}
              FROM topup_invoices
              WHERE status = ?
              ORDER BY created_at DESC
@@ -1290,9 +1350,7 @@ function listAllTopupInvoices({ status = '', limit = 60 } = {}) {
             [cleanStatus, safeLimit]
         )
         : queryAll(
-            `SELECT id, user_id, user_email, user_name, base_amount_idr, unique_code, total_amount_idr,
-                    qris_string, status, proof_mime, (proof_data_url IS NOT NULL AND proof_data_url != '') AS has_proof,
-                    note, approved_by, rejection_reason, bot_notified, created_at, expires_at, paid_at
+            `SELECT ${TOPUP_LIST_COLS}
              FROM topup_invoices
              ORDER BY created_at DESC
              LIMIT ?`,
@@ -1335,7 +1393,7 @@ function updateTopupBotNotified(id, notified) {
     runStmt(`UPDATE topup_invoices SET bot_notified = ? WHERE id = ?`, [notified ? 1 : 0, String(id).trim()]);
 }
 
-function approveTopupInvoice(id, { approvedBy = 'owner_wa' } = {}) {
+function approveTopupInvoice(id, { approvedBy = 'owner_wa', creditBalance = true } = {}) {
     if (!db || !id) return { ok: false, reason: 'not_found' };
     const now = new Date().toISOString();
 
@@ -1357,12 +1415,14 @@ function approveTopupInvoice(id, { approvedBy = 'owner_wa' } = {}) {
              WHERE id = ?`,
             [now, String(approvedBy || 'owner_wa'), inv.id]
         );
-        runStmt(
-            `UPDATE users
-             SET balance_idr = ROUND(COALESCE(balance_idr, 0) + ?, 4), updated_at = ?
-             WHERE id = ?`,
-            [Number(inv.base_amount_idr || 0), now, inv.user_id]
-        );
+        if (creditBalance !== false) {
+            runStmt(
+                `UPDATE users
+                 SET balance_idr = ROUND(COALESCE(balance_idr, 0) + ?, 4), updated_at = ?
+                 WHERE id = ?`,
+                [Number(inv.base_amount_idr || 0), now, inv.user_id]
+            );
+        }
         const updatedInv = queryOne('SELECT * FROM topup_invoices WHERE id = ?', [inv.id]);
         const updatedUser = queryOne(
             `SELECT id, email, name, avatar_url, google_id, role, email_verified, balance_idr, unlimited, active, created_at, updated_at
@@ -1372,8 +1432,54 @@ function approveTopupInvoice(id, { approvedBy = 'owner_wa' } = {}) {
         db.exec('COMMIT;');
         return {
             ok: true,
+            credited: creditBalance !== false,
             invoice: formatTopupInvoiceRow(updatedInv),
             user: formatUserRow(updatedUser)
+        };
+    } catch (err) {
+        try { db.exec('ROLLBACK;'); } catch {}
+        throw err;
+    }
+}
+
+function markTopupInvoiceStatus(id, { status, reason = '', approvedBy = null } = {}) {
+    if (!db || !id) return { ok: false, reason: 'not_found' };
+    const targetStatus = String(status || '').trim().toLowerCase();
+    if (!['expired', 'failed'].includes(targetStatus)) {
+        return { ok: false, reason: 'invalid_status' };
+    }
+
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+        const inv = queryOne('SELECT * FROM topup_invoices WHERE id = ?', [String(id).trim()]);
+        if (!inv) {
+            db.exec('COMMIT;');
+            return { ok: false, reason: 'not_found' };
+        }
+        if (inv.status !== 'pending' && inv.status !== 'waiting_approval') {
+            db.exec('COMMIT;');
+            return { ok: false, reason: `already_${inv.status}`, invoice: formatTopupInvoiceRow(inv) };
+        }
+
+        runStmt(
+            `UPDATE topup_invoices
+             SET status = ?,
+                 approved_by = COALESCE(?, approved_by),
+                 rejection_reason = CASE WHEN ? != '' THEN ? ELSE rejection_reason END
+             WHERE id = ?`,
+            [
+                targetStatus,
+                approvedBy ? String(approvedBy) : null,
+                String(reason || '').trim(),
+                String(reason || '').trim(),
+                inv.id
+            ]
+        );
+        const updatedInv = queryOne('SELECT * FROM topup_invoices WHERE id = ?', [inv.id]);
+        db.exec('COMMIT;');
+        return {
+            ok: true,
+            invoice: formatTopupInvoiceRow(updatedInv)
         };
     } catch (err) {
         try { db.exec('ROLLBACK;'); } catch {}
@@ -1462,10 +1568,12 @@ module.exports = {
     pickUniqueTopupCode,
     createTopupInvoice,
     getTopupInvoiceById,
+    getTopupInvoiceByExternalTxId,
     listUserTopupInvoices,
     listAllTopupInvoices,
     submitTopupInvoiceProof,
     updateTopupBotNotified,
     approveTopupInvoice,
-    rejectTopupInvoice
+    rejectTopupInvoice,
+    markTopupInvoiceStatus
 };

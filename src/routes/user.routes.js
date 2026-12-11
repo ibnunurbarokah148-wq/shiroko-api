@@ -9,13 +9,16 @@ const {
     listUserApiKeys,
     updateUserApiKey,
     deleteUserApiKey,
+    getUserById,
     getUserUsageSummary,
     pickUniqueTopupCode,
     createTopupInvoice,
     getTopupInvoiceById,
     listUserTopupInvoices,
     submitTopupInvoiceProof,
-    updateTopupBotNotified
+    updateTopupBotNotified,
+    approveTopupInvoice,
+    markTopupInvoiceStatus
 } = require('../db/database');
 const { serializePublicUser } = require('../services/auth.service');
 const { getFreeQuotaStatus, getFreeToolsQuotaStatus } = require('../services/free-quota.service');
@@ -25,6 +28,7 @@ const {
     generateQrisDataUrl,
     notifyBotTopupSubmitted
 } = require('../services/qris.service');
+const buatqrisService = require('../services/buatqris.service');
 
 const router = express.Router();
 const proofUpload = multer({
@@ -191,9 +195,14 @@ router.get('/usage', (req, res) => {
 
 router.get('/topup/config', (_req, res) => {
     const config = getConfig();
+    const buatqrisEnabled = Boolean(config.buatqris?.enabled);
     const details = config.staticQris ? parseQrisDetails(config.staticQris) : {};
     return res.json({
-        qrisEnabled: Boolean(config.staticQris),
+        provider: buatqrisEnabled ? 'buatqris' : 'static_qris',
+        qrisEnabled: Boolean(buatqrisEnabled || config.staticQris),
+        autoVerifyEnabled: buatqrisEnabled,
+        testMode: Boolean(buatqrisEnabled && config.buatqris?.testMode),
+        feeBy: config.buatqris?.feeBy || 'buyer',
         merchantName: details.merchantName || 'Shiroko Merchant',
         merchantCity: details.merchantCity || 'Indonesia',
         minAmountIdr: config.topupMinIdr,
@@ -216,10 +225,11 @@ router.get('/topup/invoices', (req, res) => {
 router.post('/topup/invoices', topupCreateRateLimit, async (req, res, next) => {
     try {
         const config = getConfig();
-        if (!config.staticQris) {
+        const buatqrisEnabled = Boolean(config.buatqris?.enabled);
+        if (!buatqrisEnabled && !config.staticQris) {
             return res.status(503).json({
                 error: {
-                    message: 'STATIC_QRIS belum dikonfigurasi oleh admin server.',
+                    message: 'Pembayaran QRIS (BuatQris / STATIC_QRIS) belum dikonfigurasi oleh admin server.',
                     type: 'server_error',
                     code: 'qris_not_configured'
                 }
@@ -247,6 +257,64 @@ router.post('/topup/invoices', topupCreateRateLimit, async (req, res, next) => {
                     type: 'invalid_request_error',
                     code: 'invalid_topup_amount'
                 }
+            });
+        }
+
+        if (buatqrisEnabled) {
+            let bq;
+            try {
+                bq = await buatqrisService.createQris(
+                    {
+                        amount,
+                        description: `Top-Up Saldo Shiroko API (${req.user.email || req.user.id})`,
+                        feeBy: config.buatqris.feeBy,
+                        method: config.buatqris.method,
+                        qrisName: config.buatqris.qrisName,
+                        callbackUrl: config.buatqris.callbackUrl,
+                        test: config.buatqris.testMode,
+                        appName: 'shiroko-api',
+                        appUrl: config.publicBaseUrl
+                    },
+                    config
+                );
+            } catch (err) {
+                return res.status(502).json({
+                    error: {
+                        message: `Gagal membuat QRIS BuatQris: ${err.message}`,
+                        type: 'upstream_error',
+                        code: 'buatqris_create_failed'
+                    }
+                });
+            }
+
+            const invoice = createTopupInvoice({
+                userId: req.user.id,
+                userEmail: req.user.email,
+                userName: req.user.name,
+                baseAmountIdr: amount,
+                uniqueCode: bq.uniqueCode,
+                totalAmountIdr: bq.totalAmount,
+                qrisString: '',
+                expiresAt: bq.expiredAt,
+                provider: 'buatqris',
+                externalTxId: bq.transactionId,
+                qrUrl: bq.qrUrl,
+                qrisImage: bq.qrisImage,
+                paymentUrl: bq.paymentUrl,
+                adminFeeIdr: bq.adminFee,
+                creditAmountIdr: bq.creditAmount,
+                feeBy: bq.feeBy,
+                qrisMethod: bq.qrisMethod,
+                isTest: bq.isTest
+            });
+
+            return res.status(201).json({
+                invoice,
+                qr_data_url: bq.qrisImage || bq.qrUrl,
+                qr_url: bq.qrUrl,
+                payment_url: bq.paymentUrl,
+                merchant_name: bq.umkmName || 'Shiroko Merchant',
+                merchant_city: 'Indonesia'
             });
         }
 
@@ -291,10 +359,54 @@ router.post('/topup/invoices', topupCreateRateLimit, async (req, res, next) => {
 
 router.get('/topup/invoices/:id', async (req, res, next) => {
     try {
-        const inv = getTopupInvoiceById(req.params.id);
+        let inv = getTopupInvoiceById(req.params.id, { includeQrisImage: true });
         if (!inv || inv.user_id !== req.user.id) {
             return res.status(404).json({
                 error: { message: 'Invoice top-up tidak ditemukan.', type: 'not_found_error', code: 'invoice_not_found' }
+            });
+        }
+
+        const config = getConfig();
+        let syncRateLimited = false;
+        let retryAfterSec = 0;
+
+        if (inv.provider === 'buatqris') {
+            if (req.query.sync === '1' && inv.status === 'pending' && inv.external_tx_id && config.buatqris?.enabled) {
+                const syncRes = await buatqrisService.checkStatus(inv.external_tx_id, config);
+                if (syncRes.rateLimited) {
+                    syncRateLimited = true;
+                    retryAfterSec = syncRes.retryAfterSec || 20;
+                } else if (syncRes.ok && syncRes.data) {
+                    const remoteStatus = syncRes.data.status;
+                    if (remoteStatus === 'success') {
+                        const remoteTotal = Math.round(Number(syncRes.data.totalAmount || 0));
+                        if (!remoteTotal || remoteTotal === Math.round(Number(inv.total_amount_idr))) {
+                            approveTopupInvoice(inv.id, {
+                                approvedBy: inv.is_test ? 'buatqris_sandbox' : 'buatqris_sync',
+                                creditBalance: !inv.is_test || Boolean(config.buatqris.sandboxCreditBalance)
+                            });
+                        }
+                    } else if (remoteStatus === 'expired' || remoteStatus === 'failed') {
+                        markTopupInvoiceStatus(inv.id, {
+                            status: remoteStatus,
+                            reason: `Status BuatQris: ${remoteStatus}`
+                        });
+                    }
+                    inv = getTopupInvoiceById(inv.id, { includeQrisImage: true });
+                }
+            }
+
+            const freshUser = getUserById(req.user.id);
+            return res.json({
+                invoice: inv,
+                qr_data_url: inv.qris_image || inv.qr_url || null,
+                qr_url: inv.qr_url || '',
+                payment_url: inv.payment_url || '',
+                merchant_name: 'Shiroko Merchant',
+                merchant_city: 'Indonesia',
+                balance_idr: freshUser ? freshUser.balance_idr : req.user.balance_idr,
+                sync_rate_limited: syncRateLimited,
+                retry_after: retryAfterSec
             });
         }
 
@@ -307,12 +419,13 @@ router.get('/topup/invoices/:id', async (req, res, next) => {
             } catch {}
         }
 
+        const freshUser = getUserById(req.user.id);
         return res.json({
             invoice: inv,
             qr_data_url: qrDataUrl,
             merchant_name: details.merchantName || 'Shiroko Merchant',
             merchant_city: details.merchantCity || 'Indonesia',
-            balance_idr: req.user.balance_idr
+            balance_idr: freshUser ? freshUser.balance_idr : req.user.balance_idr
         });
     } catch (err) {
         return next(err);
@@ -325,6 +438,16 @@ router.post('/topup/invoices/:id/proof', topupProofRateLimit, proofUpload.single
         if (!inv || inv.user_id !== req.user.id) {
             return res.status(404).json({
                 error: { message: 'Invoice top-up tidak ditemukan.', type: 'not_found_error', code: 'invoice_not_found' }
+            });
+        }
+
+        if (inv.provider === 'buatqris') {
+            return res.status(400).json({
+                error: {
+                    message: 'Invoice BuatQris terverifikasi otomatis dan tidak memerlukan upload bukti manual.',
+                    type: 'invalid_request_error',
+                    code: 'auto_verify_enabled'
+                }
             });
         }
 
